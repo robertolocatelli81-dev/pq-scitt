@@ -2,7 +2,10 @@
 """check_tree.py — the repository holds ONLY what is listed in FILE_LIST.tsv.
 
 Fails (exit 1) with one reason per defect found:
-  1. a file in the repository that is not listed, a listed file that is missing, a sha256 different from the listed one;
+  1. a file in the repository that is not listed, a listed file that is missing, a sha256 different from the listed one
+     (kind "managed": a file that Dependabot updates through reviewed pull requests, listed with "-" instead of a sha256,
+     so that its path stays in the closed list while its content follows the pull request; only
+     requirements/*.txt and .github/workflows/*.yml may be managed, any other path listed as managed is an error);
   2. an import of a module that is not allowed (allowed: the standard library, the listed modules of src/pq_scitt and of
      the tests, and a closed list of third-party packages);
   3. a string matching a deny-list of generic rules (home-directory paths, hidden folders under ~, e-mail addresses,
@@ -12,7 +15,9 @@ Fails (exit 1) with one reason per defect found:
 six alterations (import of a module that is not allowed, unlisted file, deleted listed file, home-directory path, hidden
 folder under ~, fake secret) makes it fail with the expected reason, and that --update makes an edited copy, and a copy
 with a file added and one deleted, pass again; and that the command line --update changes only the edited
-line, still fails on a defect left, and refuses an extra argument.
+line, still fails on a defect left, and refuses an extra argument. For the kind "managed" it checks that an edited
+managed file passes (also after --update, which leaves its line as it is) and that a malformed or not allowed
+managed line fails.
 --update rewrites FILE_LIST.tsv: new sha256 for the listed files, unlisted files added with kind "new", entries of
 missing files removed; it prints every change (review them in the diff), then runs the checks.
 """
@@ -28,7 +33,9 @@ import sys
 import tempfile
 
 ELENCO = "FILE_LIST.tsv"
-KINDS = ("copy", "derived", "new")
+KINDS = ("copy", "derived", "new", "managed")
+# closed list of the paths that may be "managed": the files of the updates declared in .github/dependabot.yml
+GESTITI = re.compile(r"requirements/[^/]+\.txt|\.github/workflows/[^/]+\.ya?ml")
 TERZE_PARTI = {"cryptography", "slhdsa", "oqs", "boto3", "botocore"}
 # modules absent from the repository, imported only inside a try that treats their absence as an error (failed, not skipped)
 ASSENTI_DICHIARATI = {("src/pq_scitt/ledger/standalone.py", "cryptovalid_tip")}
@@ -66,13 +73,18 @@ def leggi_elenco(radice, difetti):
             if not riga or riga.startswith("#"):
                 continue
             c = riga.split("\t")
-            if len(c) != 4 or c[2] not in KINDS or not re.fullmatch(r"[0-9a-f]{64}", c[1]) \
-                    or not (c[3] == "-" or re.fullmatch(r"[0-9a-f]{64}", c[3])) or (c[2] == "new") != (c[3] == "-"):
+            if len(c) != 4 or c[2] not in KINDS \
+                    or not (re.fullmatch(r"[0-9a-f]{64}", c[1]) or (c[1] == "-" and c[2] == "managed")) \
+                    or (c[2] == "managed") != (c[1] == "-") \
+                    or not (c[3] == "-" or re.fullmatch(r"[0-9a-f]{64}", c[3])) \
+                    or (c[2] in ("new", "managed")) != (c[3] == "-"):
                 difetti.append(f"list_malformed line {n}")
                 continue
+            if c[2] == "managed" and not GESTITI.fullmatch(c[0]):
+                difetti.append(f"managed_not_allowed {c[0]}")
             if c[0] in voci:
                 difetti.append(f"list_duplicate {c[0]}")
-            voci[c[0]] = c[1]
+            voci[c[0]] = None if c[1] == "-" else c[1]
     return voci
 
 
@@ -180,7 +192,7 @@ def controlla(radice):
             continue
         if p not in voci:
             difetti.append(f"file_not_listed {p}")
-        elif sha256(os.path.join(radice, p)) != voci[p]:
+        elif voci[p] is not None and sha256(os.path.join(radice, p)) != voci[p]:
             difetti.append(f"sha256_differs {p}")
     for p in sorted(set(voci) - set(nel_repo)):
         difetti.append(f"listed_file_missing {p}")
@@ -215,6 +227,9 @@ def aggiorna(radice):
             print(f"removed {c[0]}")
             continue
         visti.add(c[0])
+        if c[2] == "managed":
+            nuove.append(riga)
+            continue
         h = sha256(os.path.join(radice, c[0]))
         if h != c[1]:
             print(f"sha256 updated {c[0]}")
@@ -244,6 +259,14 @@ def controllo_positivo(radice):
     def indicizza(d):   # the deleted file stays in the git index, as in a clone where it was not "git rm"-ed
         subprocess.run(["git", "-C", d, "add", "-A"], check=True)
 
+    def segna(d, p, valore, kind=None, origine=None):   # rewrite the columns of the line of p (None = as it is)
+        with open(os.path.join(d, ELENCO), encoding="utf-8") as f:
+            righe = f.read().split("\n")
+        righe = ["\t".join([c[0], valore, kind or c[2], origine or c[3]]) if (c := x.split("\t"))[0] == p else x
+                 for x in righe]
+        with open(os.path.join(d, ELENCO), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(righe))
+
     finto = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
     casi = [
         ("untouched", lambda d: None, None),
@@ -258,6 +281,20 @@ def controllo_positivo(radice):
         ("files added and deleted, then --update",
          lambda d: (indicizza(d), aggiungi(d, "src/pq_scitt/extraneous.py", "X = 1\n"),
                     os.remove(os.path.join(d, "tests", "test_cli.py")), aggiorna(d)), None),
+        ("managed file edited (a Dependabot bump)", lambda d: aggiungi(d, "requirements/build.txt", "\n"), None),
+        ("pinned file listed with - instead of a sha256",
+         lambda d: segna(d, "README.md", "-"), "list_malformed"),
+        ("managed file listed with a sha256", lambda d: segna(d, "requirements/build.txt", "0" * 64), "list_malformed"),
+        ("managed file edited, then --update keeps it managed",
+         lambda d: (aggiungi(d, "requirements/build.txt", "\n"), aggiorna(d)), None),
+        ("managed file listed with the sha256 of a source file",
+         lambda d: segna(d, "requirements/build.txt", "-", origine="0" * 64), "list_malformed"),
+        ("file outside the managed paths listed as managed",
+         lambda d: segna(d, "README.md", "-", "managed"), "managed_not_allowed"),
+        ("pinned file edited", lambda d: aggiungi(d, "README.md", "\nedited\n"), "sha256_differs"),
+        ("file whose name only starts like a managed one, listed as managed",
+         lambda d: (aggiungi(d, "requirements/build.txt.bak", "x\n"),
+                    aggiungi(d, ELENCO, "requirements/build.txt.bak\t-\tmanaged\t-\n")), "managed_not_allowed"),
         ("fake secret", lambda d: aggiungi(d, "README.md", f'\ngithub_token = "{finto}"\n'), "secret"),
     ]
     esito = 0

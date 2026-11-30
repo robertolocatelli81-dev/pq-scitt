@@ -1,6 +1,7 @@
 # FILE_LIST.tsv — closed list of the files of this repository. Any other file is an error of check_tree.py.
-# columns: path<TAB>sha256 in this repository<TAB>kind (copy | derived | new)<TAB>sha256 of the source file or -
+# columns: path<TAB>sha256 in this repository or - (kind managed)<TAB>kind (copy | derived | new | managed)<TAB>sha256 of the source file or -
 # derived = copy with declared substitutions (module names in imports, license header, comments, docstrings and messages translated to English, and the code changes listed in the commit message).
+# managed = a file that Dependabot updates through reviewed pull requests (only requirements/*.txt and .github/workflows/*.yml, a closed list in check_tree.py): the path is in the closed list, the sha256 column is "-".
 src/pq_scitt/strict_json.py	718b345ffbef326bb20b265161b7a41e0b84e0b33d4c02701f9e6d685fbf0276	derived	49059859360e75ab1156a53a877de9dd01b183c4043df0b50ac95345c4a13f3e
 src/pq_scitt/ed25519_keys.py	7ae63f840922d0d68ed762df8a2f0688485becc01739288027a33ab363e9c237	derived	d54220280e9ffe1f42cde22c4158270c2a37e45f90e348e752760efc9be23700
 src/pq_scitt/scitt/cbor.py	792ac769259109a6abddd6c0413f1a73f50c83a2ec603e7e7a0c28f5e4ff0379	derived	c131694db729b58bea216977c1a355e65379412e49fd52f70183b32f3e2e4490
@@ -24,10 +25,10 @@ LICENSE	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30	new	-
 NOTICE	20834eaaa04cb86493103254aaa775a2d710d05e33d2475fd15dfe87abda24ef	new	-
 README.md	9bb14489bb65032714d5bc4d232af94e43ba9a15381ae464182165cec4e5a618	new	-
 SECURITY.md	4176eeb2751262769f8f1d6d3bc79dc394fcaebd686c91f3a9f3d16c8da0f282	new	-
-CONTRIBUTING.md	870266d5d0a3ae38503ed114f7816840982331780f995230cf6eed93dc9a56f4	new	-
+CONTRIBUTING.md	f944197dbbce6e5f18e76f3b017d0031677cc922c3c234ccc79d3e6f86057b64	new	-
 pyproject.toml	f3682887c406f3a17b57895720c78a0c55364d9df5584ff9a2dab4b1f16f9e82	new	-
 MANIFEST.in	18a427f0296444c00b9edbf361fdc98cf8e4020a5bfe50cd12c84e0f3f37b210	new	-
-check_tree.py	121d7e8082cb9ca1725637e63bdb937228ba8968f7a9a71684018ac5bc5b5fe7	new	-
+check_tree.py	25e7dadb90841324e8b0d46b8f045813d5a5f704d908a09a5c42e530495f6864	new	-
 src/pq_scitt/__init__.py	2a9c2e8d4b8a95db75cc293931dd727d7a37d4606f8cb530735a26eb6f989a24	new	-
 src/pq_scitt/__main__.py	642e69dae7af8b01494904f71052eeae866d21a9f6f42cde313792fab70562b9	new	-
 src/pq_scitt/cli.py	ff664516bc21b5dcac70b8465005bb0d45850b8266628cb4ea3ff328dd4d71ac	new	-
@@ -37,11 +38,11 @@ src/pq_scitt/ledger/__init__.py	cb7593f3caaa74ef89b8e08719a9b9f5874f0640bb74c452
 tests/test_readme_example.py	efa8cd8a9dcd78e321e3027b3f80000ca12d9a1ef8e74ce6729ccccd050f6bb5	new	-
 tests/test_cli.py	3b4cbcf4dc1bddbca7f52475490609ecbb4e2a0b8b093ed3420ae58389ae5342	new	-
 tests/test_wycheproof_ed25519.py	c2537f971d6dd59b654daae9c9892b1ef48ecc0b616197902e9c37038a73bff5	new	-
-requirements/ci.txt	14f1fbfa4d7cfe3977c231cbf801c3f8fa0408108b81f3bcec266833f1fb7913	new	-
-requirements/build.txt	48bd0c1418e110a3e6169ded5a3661c332236fb5cdc0147d2a0e5b2840fc21a9	new	-
+requirements/ci.txt	-	managed	-
+requirements/build.txt	-	managed	-
 .github/CODEOWNERS	56fe68fbbd317ba4ae1f3a5774bdba85e1d21321a983c5a5edf6b7e9440919e0	new	-
-.github/workflows/ci.yml	c3ce034f65e2cfc831bddcdc608c2e64418166a91d6eae12a4bf584001fe8611	new	-
-.github/workflows/release.yml	85ec0d2401cbd8ab75d1ee01899bdf369bd048834f3a24fb63c364914d8121a4	new	-
+.github/workflows/ci.yml	-	managed	-
+.github/workflows/release.yml	-	managed	-
 .github/dependabot.yml	29e42d4d760d719539317f1ae3e8e377951cceea76c8b86f7eedd3bfbd11bf9d	new	-
 tests/data/chain_events.json	02bdcf2294d61510abe0c1d6b065003dfc50f6a99c28689aa1d1d434038dbca8	new	-
 examples/ledger.jsonl	19586c375e19070d2c955fce744e3f0595ea842447aa9ec1181645f200b089a0	new	-

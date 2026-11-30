@@ -26,13 +26,14 @@ Issues and pull requests are welcome. Security problems: see `SECURITY.md` (priv
    positive control: an input it must refuse.
 3. **Only measured sentences** in README, docstrings and commit messages. If a number is quoted, say how it was
    measured and on what date.
-4. **The file list is closed.** `FILE_LIST.tsv` lists every file with its sha256; `python check_tree.py`
+4. **The file list is closed.** `FILE_LIST.tsv` lists every file, with its sha256 except the files that Dependabot updates (below); `python check_tree.py`
    fails on any file not listed, any import outside the standard library, the listed modules and a closed set of
    third-party packages (`cryptography`, `slh-dsa`, `liboqs-python`, `boto3`), and any secret found by gitleaks. A pull
    request that changes or adds a file updates the list with `python check_tree.py --update` (see below) and commits
    the new `FILE_LIST.tsv`; the diff of that file shows every change for review.
-   A Dependabot pull request on `requirements/` is merged only with `FILE_LIST.tsv` updated in the same branch
-   (`check_tree.py` refuses the new sha256 of the requirements file otherwise, and the CI fails).
+   The files that Dependabot updates (`requirements/*.txt`, `.github/workflows/*.yml`) are listed with the kind
+   `managed` and `-` instead of a sha256: their path is in the closed list, their content is reviewed in the pull
+   request, which needs no change of `FILE_LIST.tsv`. `check_tree.py` refuses the kind `managed` on any other path.
 
 ## Running the checks
 
