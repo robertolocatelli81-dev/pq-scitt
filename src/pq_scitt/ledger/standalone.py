@@ -224,7 +224,7 @@ def silence(stream) -> None:
         if stream is None:
             return
         fd = stream.fileno()
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError):  # classe-ok: C9 best effort at exit, nothing is read from it
         return
     try:
         null = os.open(os.devnull, os.O_WRONLY)

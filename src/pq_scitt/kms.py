@@ -931,7 +931,7 @@ def _http_error_text(e) -> str:
     """Short reason from an HTTP error body (Vault {"errors": [...]}, AWS {"__type", "message"}); never the request."""
     try:
         body = json.loads(_risposta(e).decode("utf-8", "replace") or "{}")
-    except Exception:  # noqa: BLE001 — a body that is not JSON: only the status is reported
+    except Exception:  # noqa: BLE001 — a body that is not JSON: only the status is reported  # classe-ok: C9 reason text only, the error itself is raised by the caller
         return ""
     if isinstance(body, dict):
         if isinstance(body.get("errors"), list):

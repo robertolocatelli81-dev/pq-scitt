@@ -48,7 +48,7 @@ pip install --require-hashes -r requirements/ci.txt && pip install --no-deps .
 cd tests
 python -m unittest test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http \
     test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field \
-    test_anchor_keytool
+    test_anchor_keytool test_check_tree_newline
 python test_verify_ledger.py && cd ..
 git add -A                      # check_tree.py lists files with git (tracked + untracked, .gitignore respected)
 python check_tree.py --update   # rewrites FILE_LIST.tsv (new sha256, new files as "new", removed files dropped),

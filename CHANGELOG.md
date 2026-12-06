@@ -21,6 +21,9 @@
   usage error. Two `gen` started together leave one pair: the second is refused. `backfill` anchors only a segment whose
   bytes hash to the manifest's `sha3`, never writes over an existing sidecar, and adds the anchor fields to the manifest
   read again under `LEDGER.scrittori.lock`. `tests/test_anchor_keytool.py`.
+- `check_tree.py --update` writes `FILE_LIST.tsv` with LF on Windows too (it wrote CRLF there: text mode without
+  `newline=`; `tests/test_check_tree_newline.py` reproduces that text mode on every system); the CI finds the SoftHSM2
+  DLL with `find -print -quit` instead of `find | head -1`.
 
 ## 0.1.2 (2026-11-27)
 

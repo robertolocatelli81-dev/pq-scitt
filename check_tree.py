@@ -239,7 +239,7 @@ def aggiorna(radice):
         if p not in visti:
             print(f"added {p} (kind new)")
             nuove.append("\t".join((p, sha256(os.path.join(radice, p)), "new", "-")))
-    with open(percorso, "w", encoding="utf-8") as f:
+    with open(percorso, "w", encoding="utf-8", newline="\n") as f:   # LF on Windows too
         f.write("\n".join(nuove) + "\n")
 
 
@@ -253,7 +253,7 @@ def controllo_positivo(radice):
         return d
 
     def aggiungi(d, p, testo):
-        with open(os.path.join(d, p), "a", encoding="utf-8") as f:
+        with open(os.path.join(d, p), "a", encoding="utf-8", newline="\n") as f:
             f.write(testo)
 
     def indicizza(d):   # the deleted file stays in the git index, as in a clone where it was not "git rm"-ed

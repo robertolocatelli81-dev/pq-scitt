@@ -179,7 +179,7 @@ pip install --require-hashes -r requirements/ci.txt && pip install --no-deps .
 cd tests
 python -m unittest test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http \
     test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field \
-    test_anchor_keytool
+    test_anchor_keytool test_check_tree_newline
 python test_verify_ledger.py
 cd .. && python check_tree.py   # the repository holds only the files listed in FILE_LIST.tsv
 python check_tree.py --update    # after changing or adding files: rewrites FILE_LIST.tsv, then runs the checks

@@ -108,14 +108,14 @@ jobs:
           cmake --build "$src/build" --config Release
           cmake --install "$src/build" --config Release
           # the OpenSSL DLLs next to the module: Windows looks for a DLL's dependencies in its own folder
-          m=$(find "$out" -iname 'softhsm2*.dll' | head -1)
+          m=$(find "$out" -iname 'softhsm2*.dll' -print -quit)
           cp "$vcpkg"/installed/x64-windows/bin/*.dll "$(dirname "$m")/"
           find "$out" -iname '*.dll'
       - name: SoftHSM2 module and OpenSC 0.27.1 MSI (Windows, sha256 checked)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          m=$(find "$RUNNER_TEMP/softhsm" -iname 'softhsm2*.dll' | head -1)
+          m=$(find "$RUNNER_TEMP/softhsm" -iname 'softhsm2*.dll' -print -quit)
           [ -n "$m" ] || { echo "softhsm2 DLL not found"; exit 1; }
           echo "PQ_SOFTHSM_MODULE=$(cygpath -w "$m")" >> "$GITHUB_ENV"
           echo "$(cygpath -w "$(dirname "$m")")" >> "$GITHUB_PATH"
@@ -127,7 +127,7 @@ jobs:
       - name: pkcs11-tool and the SoftHSM2 module are found
         shell: bash
         run: |
-          pkcs11-tool --version 2>&1 | head -2 || true
+          pkcs11-tool --version 2>&1 | head -2 || true   # classe-ok: C2 the || true takes the SIGPIPE; output is a few lines
           command -v pkcs11-tool
       - name: Install gitleaks 8.30.1 (sha256 checked)
         if: runner.os == 'Linux'
@@ -155,7 +155,7 @@ jobs:
         run: |
           cd tests
           python -c 'import pq_scitt, sys; assert "site-packages" in pq_scitt.__file__, pq_scitt.__file__; print(pq_scitt.__file__)'
-          python -B -m unittest -v test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field test_anchor_keytool 2>&1 | tee unittest.log
+          python -B -m unittest -v test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field test_anchor_keytool test_check_tree_newline 2>&1 | tee unittest.log
           # every skip with its reason, counted; POSIX sh is on every runner (Git Bash on Windows): it must not skip
           grep -o "skipped '.*'" unittest.log | sort | uniq -c || true
           if grep -q "skipped 'no POSIX sh" unittest.log; then echo "sh is missing on this runner"; exit 1; fi
