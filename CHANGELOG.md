@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not yet released): verdicts change
+## 0.2.0 (2026-12-06): verdicts change
 
 - `pq-scitt verify-ledger` and `pq-scitt verify-ledger-standalone`: an entry of a ledger with `idx` that lacks one of
   the five fields of the verified schema (`idx`, `ts`, `data`, `prev_hash`, `self_hash`) is FAIL with
