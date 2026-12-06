@@ -16,6 +16,11 @@ Issues and pull requests are welcome. Security problems: see `SECURITY.md` (priv
      `test_scitt.TestRotazioneChiavi.test_politica_v2_forma_chiusa`); more than 20 000 structural and byte mutations
      of valid Transparent Statements, none accepted (`test_scitt.TestGenerativi.test_mutanti_rifiutati`, with a
      positive control that a verifier skipping the inclusion proof is caught);
+   - `pq-scitt verify-ledger` and `verify-ledger-standalone` (0.2.0): an entry without one of the five fields of the
+     verified schema (`missing_field:<keys>`) or with `ts` / `data` of another JSON type (`bad_type:<keys>`), every
+     subset and every wrong type at every position, hashes recomputed (`test_missing_core_field`);
+   - `pq-scitt anchor verify` / `backfill` (0.2.0): a segment or anchor name that is not a file name beside the ledger,
+     an anchor with an unknown member, another root or another key, a secret readable by others (`test_anchor_keytool`);
    - `pq_scitt.kms` backend URIs: an unknown or repeated key, an empty value, an empty segment or a segment without
      `=` (400 random draws, a draw whose random key is an allowed key is skipped,
      `test_kms_reali.TestUriChiuso.test_generativo`).
@@ -42,7 +47,8 @@ python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements/ci.txt && pip install --no-deps .
 cd tests
 python -m unittest test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http \
-    test_wycheproof_ed25519 test_cli test_readme_example test_strict_json
+    test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field \
+    test_anchor_keytool
 python test_verify_ledger.py && cd ..
 git add -A                      # check_tree.py lists files with git (tracked + untracked, .gitignore respected)
 python check_tree.py --update   # rewrites FILE_LIST.tsv (new sha256, new files as "new", removed files dropped),

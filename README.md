@@ -7,8 +7,10 @@ Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA
   infinity, a BOM, lone surrogates, invalid UTF-8 and nesting deeper than 128 are refused with a named reason.
 - `pq_scitt.ledger.verify` (`pq-scitt verify-ledger`): verifies a hash-chained JSONL ledger (`self_hash` = SHA-256 or
   SHA3-256 of the canonical JSON of the entry, `prev_hash` = the previous `self_hash`) and prints a JSON receipt.
-  The entry schema is open: other keys are hashed, not refused (`verify-ledger-standalone` refuses them). Ledgers
-  without `idx` are checked by a generic hash recompute, or by linkage only (verdict `LINKED`, not `PASS`).
+  The entry schema is open: other keys are hashed, not refused (`verify-ledger-standalone` refuses them); the five
+  fields `idx`, `ts`, `data`, `prev_hash`, `self_hash` must all be there (`missing_field:<keys>`), `ts` a JSON string
+  and `data` a JSON object (`bad_type:<keys>`), since 0.2.0 in both verifiers. Ledgers
+  in which no entry carries `idx` are checked by a generic hash recompute, or by linkage only (verdict `LINKED`, not `PASS`).
   Optional out-of-band anchors: expected entry count, expected tip, HMAC of the tip, signed checkpoint. The HMAC key
   is read from an environment variable (`--hmac-key-env VAR`) or a file (`--hmac-key-file FILE`); `--hmac-key KEY`, on
   the command line where other users of the machine can read it, is deprecated since 0.1.2.
@@ -23,7 +25,10 @@ Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA
   order, keys outside the prime-order subgroup and non-canonical encodings (RFC 8032 §5.1.3), before the signature
   equation is checked.
 - `pq_scitt.anchors.slh_dsa` (`pq-scitt anchor-selftest`): long-term anchors of a hash with SLH-DSA (FIPS 205, pure
-  mode, empty context).
+  mode, empty context). `pq_scitt.anchors.keytool` (`pq-scitt anchor gen | verify | backfill`, since 0.2.0): makes the
+  anchor key pair (the secret readable by its owner only: mode 0600 in a folder 0700, on Windows an access list with
+  this user alone), checks every anchor of a rotated ledger against the SHA3-256 recomputed from each segment's bytes
+  with a pinned key, and anchors the segments that have none (additive, under the ledger writers' lock).
 - `pq_scitt.kms` (`pq-scitt kms`): signing backends where the private key stays in a PKCS#11 HSM, AWS KMS, HashiCorp
   Vault Transit or a NetHSM; backend URIs have a closed form (an unknown or repeated key is an error). A backend URL
   carries no user information and is `https://` (plain `http://` only to a loopback host); credentials come from the
@@ -173,7 +178,8 @@ The tests import the **installed** package (the code is under `src/`, so the rep
 pip install --require-hashes -r requirements/ci.txt && pip install --no-deps .
 cd tests
 python -m unittest test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http \
-    test_wycheproof_ed25519 test_cli test_readme_example test_strict_json
+    test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field \
+    test_anchor_keytool
 python test_verify_ledger.py
 cd .. && python check_tree.py   # the repository holds only the files listed in FILE_LIST.tsv
 python check_tree.py --update    # after changing or adding files: rewrites FILE_LIST.tsv, then runs the checks

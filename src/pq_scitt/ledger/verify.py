@@ -73,6 +73,7 @@ except ImportError:   # origin branch: here it is the same import
 
 GENESIS_PREV = "0" * 64
 SUPPORTED_ALGOS = ("sha256", "sha3_256")
+CORE_KEYS = ("idx", "ts", "data", "prev_hash", "self_hash")   # the verified schema: each one present in every entry
 
 
 def canonical_payload(entry: Dict) -> bytes:
@@ -489,7 +490,7 @@ def verify_ledger(path: str, algo: Optional[str] = None, *,
 
     # NATIVE scheme (non-PersistentLedger): no `idx` → honest linkage verification,
     # without pretending a full hash recompute we do not know.
-    if algo is None and entries and not any("idx" in e for e in entries[:3]):
+    if algo is None and entries and not any("idx" in e for e in entries):   # 0.2.0: no entry at all (it was: none of the first three)
         # 1) try the generic FULL verification (hash recompute on all entries)
         full = _generic_recompute_verify(entries, started, path)
         if full is not None:
@@ -547,7 +548,19 @@ def verify_ledger(path: str, algo: Optional[str] = None, *,
             idx_ok = False
             errors.append({"line": i, "error": f"idx_mismatch: expected {i}, got {e.get('idx')}"})
 
-    chain_integrity = len(hash_failures) == 0 and len(link_failures) == 0 and idx_ok and len(errors) == 0
+    # every field of the verified schema is present (2026-12-06): an entry without `ts` or `data`, self_hash recomputed
+    # over what was left, was PASS until then. Keys beyond the five stay allowed ("at least", the schema above).
+    schema_failures: List[Dict] = []
+    for i, e in enumerate(entries):
+        missing = sorted(k for k in CORE_KEYS if k not in e)
+        if missing:
+            schema_failures.append({"idx": e.get("idx", i), "reason": "missing_field:" + ",".join(missing)})
+        bad = [k for k, t in (("data", dict), ("ts", str)) if k in e and not isinstance(e[k], t)]
+        if bad:   # `data` an object, `ts` a string (SPEC v0.17 §2.1 of cryptovalid-opencore): another type was PASS
+            schema_failures.append({"idx": e.get("idx", i), "reason": "bad_type:" + ",".join(bad)})
+
+    chain_integrity = (len(hash_failures) == 0 and len(link_failures) == 0 and idx_ok and len(errors) == 0
+                       and not schema_failures)
 
     receipt: Dict = {
         "verified_utc": started,
@@ -569,6 +582,8 @@ def verify_ledger(path: str, algo: Optional[str] = None, *,
         "chain_integrity": chain_integrity,
         "verdict": "PASS" if chain_integrity else "FAIL",
     }
+    if schema_failures:   # only then: the receipt of a ledger with every field is the one of 0.1.2
+        receipt["schema_failures"] = schema_failures[:10]
 
     # Receipt-of-receipt: hash of the receipt itself (deterministic, verified_utc excluded)
     receipt_canonical = {k: v for k, v in receipt.items() if k != "verified_utc"}

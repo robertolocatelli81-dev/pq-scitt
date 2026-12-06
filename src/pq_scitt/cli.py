@@ -6,6 +6,7 @@
     pq-scitt verify-ledger-standalone ...  pq_scitt.ledger.standalone.main
     pq-scitt kms ...                       pq_scitt.kms.main
     pq-scitt anchor-selftest               pq_scitt.anchors.slh_dsa.self_test (needs slh-dsa or liboqs-python)
+    pq-scitt anchor {gen,verify,backfill}  pq_scitt.anchors.keytool.main (the anchor key and a ledger's anchors)
 
 Each subcommand keeps its own options and exit codes (`pq-scitt <subcommand> --help`). An unknown subcommand is an
 error (exit 2), never a default.
@@ -48,6 +49,11 @@ def _anchor_selftest(argv):
     return 0 if slh_dsa.self_test() else 1
 
 
+def _anchor(argv):
+    from pq_scitt.anchors import keytool
+    return keytool.main(argv)
+
+
 COMANDI = {
     "export": _export,
     "verify": _verify,
@@ -55,6 +61,7 @@ COMANDI = {
     "verify-ledger-standalone": _verify_ledger_standalone,
     "kms": _kms,
     "anchor-selftest": _anchor_selftest,
+    "anchor": _anchor,
 }
 
 

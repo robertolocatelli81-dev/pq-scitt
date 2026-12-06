@@ -14,7 +14,7 @@ from unittest import mock
 
 import pq_scitt
 from pq_scitt import cli, kms
-from pq_scitt.anchors import slh_dsa
+from pq_scitt.anchors import keytool, slh_dsa
 from pq_scitt.ledger import standalone
 from pq_scitt.ledger import verify as ledger_verify
 from pq_scitt.scitt import export, verify
@@ -64,7 +64,7 @@ def _ingressi_speciali(test, d):
 
 class TestSmistamento(unittest.TestCase):
     CASI = [("export", export, "_main"), ("verify", verify, "_main"), ("verify-ledger", ledger_verify, "main"),
-            ("verify-ledger-standalone", standalone, "main"), ("kms", kms, "main")]
+            ("verify-ledger-standalone", standalone, "main"), ("kms", kms, "main"), ("anchor", keytool, "main")]
 
     def test_ogni_sottocomando_chiama_la_sua_funzione_con_il_resto(self):
         for nome, modulo, funzione in self.CASI:

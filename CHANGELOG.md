@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0 (not yet released): verdicts change
+
+- `pq-scitt verify-ledger` and `pq-scitt verify-ledger-standalone`: an entry of a ledger with `idx` that lacks one of
+  the five fields of the verified schema (`idx`, `ts`, `data`, `prev_hash`, `self_hash`) is FAIL with
+  `missing_field:<keys>` in `schema_failures` (keys in code-point order); a present `ts` that is not a JSON string, or a
+  present `data` that is not a JSON object, is FAIL with `bad_type:<keys>`. Measured on c5f8742 (0.1.2) on 2026-12-06:
+  an entry without `ts` or `data`, or with them of another type, its `self_hash` recomputed, was PASS in both; a changed
+  entry was FAIL. The same rules as cryptovalid-opencore 0.30.0 (SPEC_EVIDENCE_FORMAT v0.17 §2.1). The content of `ts`
+  is not checked. The receipt of a ledger whose entries are complete is unchanged (`verify-ledger` adds
+  `schema_failures` only when it is not empty). A ledger in which NO entry carries `idx` keeps the generic recompute and
+  the linkage check, whose schema is the ledger's own; until 0.1.2 `verify-ledger` chose on the first three entries only,
+  and a ledger whose first three entries had no `idx` was PASS there with a later entry without `ts` (measured on
+  2026-12-06; `verify-ledger-standalone` has no such branch). `tests/test_missing_core_field.py`.
+- New: `pq-scitt anchor gen | verify | backfill` (`pq_scitt.anchors.keytool`), from OMEGA's `chain/anchor_keytool.py`
+  (same author), on the functions `pq_scitt.anchors.slh_dsa` already had. `gen` writes the secret whole, never through
+  a link, readable by its owner only (0600 in a folder 0700; on Windows a protected access list with this user alone,
+  `pq_scitt._nucleo.files`), refuses to replace one without `--force`, and has no default folder. `verify` needs a pinned
+  key (`--pub`, `--keydir`) or says it uses the embedded one (`--embedded-pub`); an empty `--keydir` or `--pub` is a
+  usage error. Two `gen` started together leave one pair: the second is refused. `backfill` anchors only a segment whose
+  bytes hash to the manifest's `sha3`, never writes over an existing sidecar, and adds the anchor fields to the manifest
+  read again under `LEDGER.scrittori.lock`. `tests/test_anchor_keytool.py`.
+
 ## 0.1.2 (2026-11-27)
 
 Security: a secret given to pq-scitt no longer comes out of it, and a program is never taken from the current folder.

@@ -63,6 +63,7 @@ from typing import Dict, List, Optional
 GENESIS_PREV = "0" * 64
 SUPPORTED_ALGOS = ("sha256", "sha3_256")
 ENTRY_KEYS = frozenset({"idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq"})   # SPEC §2.1: the closed entry schema
+CORE_KEYS = ("idx", "ts", "data", "prev_hash", "self_hash")   # present in every entry (SPEC v0.17 §2.1)
 
 EX_IOERR = 74   # sysexits.h: the receipt could not be written whole (0.20.3); never the verdict's 0/1 in that case
 
@@ -784,6 +785,14 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
         unknown = sorted(k for k in e if k not in ENTRY_KEYS)
         if unknown:
             schema_failures.append({"idx": e.get("idx", i), "reason": "unknown_field:" + ",".join(unknown)[:120]})
+        # every core field present (SPEC v0.17 §2.1 of cryptovalid-opencore, 2026-12-06): an entry without `ts` or `data`,
+        # self_hash recomputed over what was left, was PASS here until then
+        missing = sorted(k for k in CORE_KEYS if k not in e)
+        if missing:
+            schema_failures.append({"idx": e.get("idx", i), "reason": "missing_field:" + ",".join(missing)})
+        bad = [k for k, t in (("data", dict), ("ts", str)) if k in e and not isinstance(e[k], t)]
+        if bad:   # `data` an object, `ts` a string (SPEC v0.17 §2.1 of cryptovalid-opencore): another type was PASS
+            schema_failures.append({"idx": e.get("idx", i), "reason": "bad_type:" + ",".join(bad)})
 
     # Re-hash check
     hash_recomputed = 0
