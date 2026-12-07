@@ -12,7 +12,11 @@ Python and every machine.
 Under Python 3.9 to 3.11 the parser's levels count against sys.getrecursionlimit(), so a text within the bound was
 still a bare RecursionError when the caller was already deep in its own stack (512 levels from 600 frames down: refused
 under 3.9 and 3.11, read under 3.13). _RecursionHeadroom, from cryptovalid f7883c9 (verifier.py, where the callers of
-json_loads_bounded held it), is now inside json_loads_bounded."""
+json_loads_bounded held it), is now inside json_loads_bounded.
+
+json_loads_strict (0.2.0): the one loader for data that comes from outside, under the rule "Strict JSON" of README.md
+(RFC 8259 and RFC 7493 I-JSON, read on the RFC Editor and the datatracker on 2026-12-07): what is outside the rule is
+refused with a named reason (JsonRefused.reason, one of REASONS), never accepted in silence."""
 import json
 import re
 import sys
@@ -108,13 +112,130 @@ def json_loads_bounded(s, max_depth: int = MAX_JSON_DEPTH, **kw):
     characters. Scanned as bytes, a UTF-16 text hid its brackets behind a code unit with the byte 0x22 or 0x5C
     (U+2201): 1 100 levels were read under Python 3.13 and a RecursionError under 3.9 (cryptovalid f7883c9).
     The parser is given the stack for the levels of the text, up to MAX_JSON_DEPTH (_RecursionHeadroom): with a
-    `max_depth` above 512, a text deeper than 512 is left to the limits of the parser of each Python."""
+    `max_depth` above 512, a text deeper than 512 is left to the limits of the parser of each Python. A text that is
+    not in its encoding is a UnicodeDecodeError with the message of the decoder, holding the bytes refused alone (the
+    text may be a key file: the decoder's own error repeats the whole of it in its repr)."""
     if isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth < 0:
         raise ValueError("max_depth is an int >= 0")
     if isinstance(s, (bytes, bytearray)):
-        s = s.decode(json.detect_encoding(s), "surrogatepass")
+        try:
+            s = s.decode(json.detect_encoding(s), "surrogatepass")
+        except UnicodeDecodeError as e:
+            bad = e
+        else:
+            bad = None
+        if bad is not None:   # its object is the whole text, shown by repr: kept are the bytes refused, at their place
+            raise UnicodeDecodeError(bad.encoding, bytes(bad.start) + bad.object[bad.start:bad.end], bad.start, bad.end,
+                                     bad.reason)
     depth = json_nesting_depth(s) if isinstance(s, str) else 0
     if depth > max_depth:
         raise JsonTooDeepToRead("JSON nested deeper than %d levels" % max_depth)
     with _RecursionHeadroom(min(depth, MAX_JSON_DEPTH)):
         return json.loads(s, **kw)
+
+
+MAX_INT_DIGITS = 4300   # Python's default int_max_str_digits (CVE-2020-10735), here the same on every Python
+
+REASONS = ("input_type", "not_utf8", "bom", "not_json", "trailing_data", "duplicate_key", "non_json_constant",
+           "number_not_finite", "integer_too_long", "too_deep", "lone_surrogate", "noncharacter")
+
+_SURROGATE = re.compile("[\ud800-\udfff]")
+_NONCHARACTER = re.compile("[\ufdd0-\ufdef" + "".join("%s%s" % (chr(p * 0x10000 + 0xFFFE), chr(p * 0x10000 + 0xFFFF))
+                                                       for p in range(17)) + "]")
+
+
+class JsonRefused(ValueError):
+    """A text outside the rule "Strict JSON". `reason` is one of REASONS; `detail` holds no value of the text: a
+    position, a count, or for duplicate_key the first 64 characters of the member name (a name of the
+    structure, as the manifest reports it)."""
+
+    def __init__(self, reason: str, detail: str = ""):
+        self.reason, self.detail = reason, detail
+        super().__init__(reason + (": " + detail if detail else ""))
+
+
+def _pairs(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise JsonRefused("duplicate_key", k[:64])
+        out[k] = v
+    return out
+
+
+def _constant(name):
+    raise JsonRefused("non_json_constant", name)
+
+
+def _float(text):
+    v = float(text)
+    if v - v != 0:                                 # inf or nan: 1e400 would become inf in silence
+        raise JsonRefused("number_not_finite", "%d characters" % len(text))
+    return v
+
+
+def _int(text):
+    digits = len(text) - text.startswith("-")
+    if digits > MAX_INT_DIGITS:                    # checked before int(): no quadratic conversion, the same on every Python
+        raise JsonRefused("integer_too_long", "%d digits" % digits)
+    try:
+        return int(text)
+    except ValueError:
+        pass                                       # a lower sys.set_int_max_str_digits of the caller
+    raise JsonRefused("integer_too_long", "%d digits" % digits)
+
+
+def _bad_strings(value):
+    stack = [value]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, str):
+            if _SURROGATE.search(v):               # a well-formed pair is one character after parsing: this is alone
+                raise JsonRefused("lone_surrogate")
+            if _NONCHARACTER.search(v):
+                raise JsonRefused("noncharacter")
+        elif isinstance(v, dict):
+            stack.extend(v)
+            stack.extend(v.values())
+        elif isinstance(v, list):
+            stack.extend(v)
+
+
+def json_loads_strict(s, max_depth: int = MAX_JSON_DEPTH):
+    """The value of the JSON text `s` (bytes in UTF-8, or str) under the rule "Strict JSON" of README.md; JsonRefused
+    with the reason otherwise. Refused: another type, bytes not UTF-8, a byte order mark, text that is not JSON, text
+    after the value, a member name repeated in an object (at any level), NaN/Infinity/-Infinity, a number that is not
+    finite as a double (1e400), an integer of more than MAX_INT_DIGITS digits, nesting deeper than `max_depth`, a lone
+    surrogate or a noncharacter (escaped or not) in a name or a string. Each JsonRefused is raised outside the handler
+    of the error that caused it: no chained exception carries the text (tests/test_secrets.py)."""
+    if isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth < 0:
+        raise ValueError("max_depth is an int >= 0")
+    refusal = None
+    if isinstance(s, (bytes, bytearray)):
+        if bytes(s[:3]) == b"\xef\xbb\xbf":
+            raise JsonRefused("bom")
+        try:
+            s = bytes(s).decode("utf-8")
+        except UnicodeDecodeError as e:
+            refusal = JsonRefused("not_utf8", "byte %d" % e.start)
+        if refusal is not None:
+            raise refusal
+    elif not isinstance(s, str):
+        raise JsonRefused("input_type", type(s).__name__)
+    if s.startswith("\ufeff"):
+        raise JsonRefused("bom")
+    depth = json_nesting_depth(s)
+    if depth > max_depth:
+        raise JsonRefused("too_deep", "deeper than %d levels" % max_depth)
+    try:
+        with _RecursionHeadroom(min(depth, MAX_JSON_DEPTH)):
+            value = json.loads(s, object_pairs_hook=_pairs, parse_constant=_constant, parse_float=_float,
+                               parse_int=_int)
+    except json.JSONDecodeError as e:              # its str is the message and the position; its .doc is not kept
+        refusal = JsonRefused("trailing_data" if e.msg == "Extra data" else "not_json", "%s at %d" % (e.msg, e.pos))
+    except RecursionError:                         # only with a max_depth above MAX_JSON_DEPTH
+        refusal = JsonRefused("too_deep", "the parser ran out of stack")
+    if refusal is not None:
+        raise refusal
+    _bad_strings(value)
+    return value

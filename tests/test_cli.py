@@ -280,6 +280,56 @@ class TestVersioneNelleRicevute(unittest.TestCase):
             self.assertEqual(rc, 0, (sub, err))
             self.assertIn(" %s (" % pq_scitt.__version__, json.loads(out)["verifier"], sub)
 
+    def test_anche_le_ricevute_dei_registri_senza_idx(self):
+        """0.2.1: verify-ledger has two more receipts, for ledgers without `idx` (generic recompute, linkage); their
+        literal was not read by any test."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        for modo, esito in (("full_recompute_generic", "PASS"), ("linkage", "LINKED")):
+            p, prev = os.path.join(d, modo + ".jsonl"), "0" * 64
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
+                for i in range(3):
+                    e = {"v": i, "prev_hash": prev}
+                    testo = json.dumps(e, sort_keys=True, separators=(",", ":")) + ("" if esito == "PASS" else "x")
+                    e["hash"] = prev = hashlib.sha256(testo.encode()).hexdigest()
+                    f.write(json.dumps(e) + "\n")
+            rc, out, err = _esegui(["verify-ledger", p])
+            r = json.loads(out)
+            self.assertEqual((r["verdict"], r["mode"]), (esito, modo), (rc, err))
+            self.assertIn(" %s (" % pq_scitt.__version__, r["verifier"], modo)
+
+
+class TestCopiaDelNucleo(unittest.TestCase):
+    """0.2.1: the installed copy of the common core is the one its manifest names, and NOTICE and FILE_LIST.tsv name
+    the same version, commit and files (they named 0.1.0 after the copy was 0.2.0). Whether the manifest is the one
+    of the core is the check of the core's own `nucleo_sync.py check`."""
+
+    def setUp(self):
+        import pq_scitt._nucleo as nucleo
+        self.nucleo = nucleo
+        self.cartella = os.path.dirname(nucleo.__file__)
+        with open(os.path.join(self.cartella, "NUCLEO_MANIFEST.json"), encoding="utf-8") as f:
+            self.manifest = json.load(f)
+
+    def test_i_file_installati_sono_quelli_del_manifest(self):
+        presenti = {n for n in os.listdir(self.cartella) if n not in ("__pycache__", "NUCLEO_MANIFEST.json")}
+        self.assertEqual(presenti, set(self.manifest["files"]))
+        for nome, atteso in self.manifest["files"].items():
+            with open(os.path.join(self.cartella, nome), "rb") as f:
+                self.assertEqual(hashlib.sha256(f.read()).hexdigest(), atteso, nome)
+        self.assertEqual(self.nucleo.__version__, self.manifest["nucleo_version"])
+
+    def test_notice_e_file_list_nominano_la_stessa_copia(self):
+        radice = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(radice, "NOTICE"), encoding="utf-8") as f:
+            notice = " ".join(f.read().split())
+        self.assertIn("omega-nucleo-comune v%s (" % self.manifest["nucleo_version"], notice)
+        self.assertIn("commit %s," % self.manifest["nucleo_commit"][:7], notice)
+        with open(os.path.join(radice, "FILE_LIST.tsv"), encoding="utf-8") as f:
+            righe = [r.split("\t") for r in f.read().splitlines() if r.startswith("src/pq_scitt/_nucleo/")]
+        copie = {r[0].rsplit("/", 1)[1]: (r[1], r[3]) for r in righe if r[2] == "copy"}
+        self.assertEqual(copie, {n: (h, h) for n, h in self.manifest["files"].items()})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -76,7 +76,7 @@ import urllib.parse
 import urllib.request
 from typing import Dict, Optional
 
-from pq_scitt._nucleo.programs import which_absolute   # omega-nucleo-comune 0.1.0 (NOTICE)
+from pq_scitt._nucleo.programs import which_absolute   # omega-nucleo-comune (version: NOTICE)
 
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")  # RFC 8410 SPKI header
 

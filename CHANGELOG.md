@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 (2026-12-07): the vendored common core is omega-nucleo-comune 0.2.0
+
+- `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.2.0 (commit 1e6446b, `nucleo_sync.py check`: OK); it was 0.1.0.
+  pq-scitt calls only `files.create_private`, `files.create_exclusive` and `programs.which_absolute`, which did not
+  change (`files.py` is the same file; in `programs.py` only `run_program` changed): no verdict and no receipt field
+  change, beyond the version in the `verifier` field. Two functions that pq-scitt does not call could, in 0.1.0,
+  repeat a secret in an error (`run_program` on a timeout, `json_loads_bounded` on bytes not in their encoding): the
+  copy now ships them as corrected in omega-nucleo-comune 0.1.1, and adds `json_loads_strict` (not used here).
+- NOTICE and FILE_LIST.tsv name the core copied: v0.2.0, commit 1e6446b, the sha256 of each source file.
+- Tests: the `verifier` field is checked in the four receipts (it was two: the generic and the linkage receipt
+  could keep an old version), and the installed `_nucleo` is compared with its NUCLEO_MANIFEST.json and with NOTICE.
+
 ## 0.2.0 (2026-12-06): verdicts change
 
 - `pq-scitt verify-ledger` and `pq-scitt verify-ledger-standalone`: an entry of a ledger with `idx` that lacks one of

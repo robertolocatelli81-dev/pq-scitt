@@ -61,18 +61,32 @@ def which_absolute(name: str) -> Optional[str]:
     return None
 
 
+def _encodable(s: str) -> bool:
+    try:
+        os.fsencode(s)
+    except UnicodeEncodeError:   # subprocess's own would hold the whole str, an argument or a value, in its repr
+        return False
+    return True
+
+
 def run_program(argv: Sequence[str], *, env: Mapping[str, str], timeout: float, input: Optional[bytes] = None,
                 cwd: Optional[str] = None) -> "subprocess.CompletedProcess[bytes]":
     """Run argv[0], found by which_absolute, with argv[1:]: no shell, the environment `env` and nothing else, standard
     input empty (or `input`), output and errors captured as bytes, stopped after `timeout` seconds
-    (subprocess.TimeoutExpired, the child killed). FileNotFoundError when the program is not on an absolute folder of
-    PATH. The exit status is the caller's to read: a non-zero status is not an exception. On Windows a program found
-    as a .bat or .cmd file is a ValueError: the system hands a batch file to cmd.exe, which reads the arguments by the
-    rules of a shell (Python's subprocess documentation, "Security Considerations")."""
+    (subprocess.TimeoutExpired, the child killed; its cmd is [the program] alone: an argument may be a secret, a
+    password or a token given to the program, and subprocess's message repeats every argument; what the child wrote
+    is in its output and stderr, not in its repr). An argument or a variable the system cannot encode (a lone
+    surrogate) is a ValueError that does not repeat it. FileNotFoundError
+    when the program is not on an absolute folder of PATH. The exit status is the caller's to read: a non-zero status
+    is not an exception. On Windows a program found as a .bat or .cmd file is a ValueError: the system hands a batch
+    file to cmd.exe, which reads the arguments by the rules of a shell (Python's subprocess documentation, "Security
+    Considerations")."""
     if isinstance(argv, (str, bytes)) or not argv or not all(isinstance(a, str) for a in argv):
         raise TypeError("argv is a non-empty list of str")
     if not isinstance(env, Mapping) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
         raise TypeError("env is a mapping of str to str (pass {} for an empty environment)")
+    if not all(_encodable(a) for a in argv) or not all(_encodable(k) and _encodable(v) for k, v in env.items()):
+        raise ValueError("argv and env are str the system can encode (no lone surrogate)")
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= MAX_TIMEOUT:
         raise ValueError("timeout is a number of seconds greater than 0, at most %d" % MAX_TIMEOUT)
     if input is not None and not isinstance(input, bytes):
@@ -82,6 +96,12 @@ def run_program(argv: Sequence[str], *, env: Mapping[str, str], timeout: float, 
         raise FileNotFoundError("%s: not found on an absolute folder of PATH" % argv[0])
     if os.name == "nt" and exe.lower().endswith((".bat", ".cmd")):
         raise ValueError("%s is a batch file: Windows would run it through cmd.exe" % exe)
-    return subprocess.run(  # nosec B603 - absolute path from which_absolute, list argv, no shell
-        [exe, *argv[1:]], env=dict(env), timeout=timeout, cwd=cwd, shell=False, capture_output=True,
-        input=input, stdin=None if input is not None else subprocess.DEVNULL)
+    try:
+        return subprocess.run(  # nosec B603 - absolute path from which_absolute, list argv, no shell
+            [exe, *argv[1:]], env=dict(env), timeout=timeout, cwd=cwd, shell=False, capture_output=True,
+            input=input, stdin=None if input is not None else subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as e:
+        late = e
+    # raised outside the handler, so nothing chains to subprocess's own error, whose message is the whole argv
+    # output and stderr by keyword, as subprocess gives them: positional, they would be in args and so in the repr
+    raise subprocess.TimeoutExpired([exe], late.timeout, output=late.output, stderr=late.stderr)

@@ -5,4 +5,4 @@
 Each module stands alone (standard library only, no import between them), so a copy works as a package of its own
 (`<pkg>/_nucleo/`) inside any work, without a new dependency."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
