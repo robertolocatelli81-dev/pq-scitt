@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 (2026-12-07): the vendored common core is omega-nucleo-comune 0.2.0; the anchor files are read in pieces
+## 0.2.1 (2026-12-08): the vendored common core is omega-nucleo-comune 0.2.0; the anchor files are read in pieces
 
 - `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.2.0 (commit 1e6446b, `nucleo_sync.py check`: OK); it was 0.1.0.
   pq-scitt calls only `files.create_private`, `files.create_exclusive` and `programs.which_absolute`, which did not
