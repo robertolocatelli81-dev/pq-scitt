@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 from pq_scitt.anchors import keytool, slh_dsa
 
@@ -406,6 +407,81 @@ class TestLockAndCli(_Base):
         self.assertIn("backfill", r.stdout)
         r = subprocess.run([sys.executable, "-m", "pq_scitt", "anchor", "nope"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
+
+
+class TestBoundedReads(_Base):
+    """Both reads of keytool go through strict_json.leggi_a_pezzi (2026-12-07): read(MAX_FILE + 1) asked the allocator
+    for 256 MiB before reading a byte, even for a 9-byte file."""
+
+    def private(self, data):
+        os.makedirs(self.keys, exist_ok=True)
+        p = os.path.join(self.keys, "s.json")
+        from pq_scitt import filepriv
+        with os.fdopen(filepriv.crea_privato(p), "wb") as f:
+            f.write(data)
+        return p
+
+    def peak(self, fn, *args):
+        import tracemalloc
+        tracemalloc.start()
+        try:
+            fn(*args)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    def test_a_small_file_costs_little_memory(self):
+        pub = os.path.join(self.d, "p.json")
+        with open(pub, "wb") as f:
+            f.write(b'{"a": 1}\n')
+        sec = self.private(b'{"a": 1}\n')
+        for fn, p in ((keytool._read, pub), (keytool._json, pub), (keytool._private_json, sec)):
+            self.assertLess(self.peak(fn, p), 4 << 20, fn.__name__)
+
+    def test_the_bound_is_inclusive(self):
+        pub = os.path.join(self.d, "p.json")
+        with open(pub, "wb") as f:
+            f.write(b"{}" + b" " * 6)   # 8 bytes
+        self.assertEqual(keytool._read(pub, 8), b"{}      ")
+        with self.assertRaises(OSError):
+            keytool._read(pub, 7)
+        sec = self.private(b"{}" + b" " * 6)
+        with unittest.mock.patch.object(keytool, "MAX_FILE", 8):
+            self.assertEqual(keytool._private_json(sec), {})
+        with unittest.mock.patch.object(keytool, "MAX_FILE", 7), self.assertRaises(keytool.Refused) as cm:
+            keytool._private_json(sec)
+        self.assertIn("too large", str(cm.exception))
+
+    def test_a_segment_is_hashed_in_pieces(self):
+        # 2026-12-07: through _read a 200 MiB segment cost 442 MiB (it was 268 MiB): `anchor verify` ended in MemoryError
+        # under a 400 MiB data limit, where 0.2.1 answered
+        seg = os.path.join(self.d, "seg")
+        with open(seg, "wb") as f:
+            f.truncate(8 << 20)
+        want = hashlib.sha3_256(bytes(8 << 20)).hexdigest()
+        self.assertEqual(keytool._sha3_file(seg), want)
+        self.assertLess(self.peak(keytool._sha3_file, seg), 4 << 20)
+        with open(seg, "wb") as f:
+            f.write(b"a" * ((1 << 20) + 1))      # one byte into the second piece
+        self.assertEqual(keytool._sha3_file(seg, (1 << 20) + 1), hashlib.sha3_256(b"a" * ((1 << 20) + 1)).hexdigest())
+        for limit in (1 << 20, 7):
+            with self.assertRaises(OSError) as cm:
+                keytool._sha3_file(seg, limit)
+            self.assertIn("larger than %d bytes" % limit, str(cm.exception))
+
+    def test_a_folder_is_refused_and_no_descriptor_stays_open(self):
+        def lowest_free():
+            fd = os.open(os.devnull, os.O_RDONLY)
+            os.close(fd)
+            return fd
+        before = lowest_free()
+        for fn in (keytool._read, keytool._json, keytool._sha3_file):
+            for _ in range(3):
+                with self.assertRaises(OSError) as cm:
+                    fn(self.d)
+                if os.name != "nt":          # on Windows os.open itself refuses a folder: another OSError, no descriptor
+                    self.assertIn("not a regular file", str(cm.exception))
+        self.assertEqual(lowest_free(), before)
 
 
 if __name__ == "__main__":

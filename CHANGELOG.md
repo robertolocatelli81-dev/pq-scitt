@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 (2026-12-07): the vendored common core is omega-nucleo-comune 0.2.0
+## 0.2.1 (2026-12-07): the vendored common core is omega-nucleo-comune 0.2.0; the anchor files are read in pieces
 
 - `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.2.0 (commit 1e6446b, `nucleo_sync.py check`: OK); it was 0.1.0.
   pq-scitt calls only `files.create_private`, `files.create_exclusive` and `programs.which_absolute`, which did not
@@ -11,6 +11,16 @@
 - NOTICE and FILE_LIST.tsv name the core copied: v0.2.0, commit 1e6446b, the sha256 of each source file.
 - Tests: the `verifier` field is checked in the four receipts (it was two: the generic and the linkage receipt
   could keep an old version), and the installed `_nucleo` is compared with its NUCLEO_MANIFEST.json and with NOTICE.
+- `pq-scitt anchor` (`anchors/keytool.py`): the JSON files (public key, secret key, manifest, anchors) are read in
+  pieces of at most 1 MiB (`strict_json.leggi_a_pezzi`, as `strict_json.leggi_file` since 0.1.2), and a rotated segment
+  is hashed in pieces of 1 MiB, never held whole; `read(MAX_FILE + 1)` asked the allocator for 256 MiB before reading
+  a byte. Peak traced by tracemalloc, 2026-12-07, Python 3.11: reading a 9-byte file 268,440,330 bytes (`_read`) and
+  268,440,822 bytes (secret file) before, 1,053,461 and 1,054,017 after; hashing a 200 MiB segment 268,440,294 bytes
+  before, 2,102,086 after. A JSON file near the bound costs about twice its size while it is read (the pieces and
+  their copy; it was the bound, 256 MiB). On POSIX a folder where a file is expected is refused as "not a regular
+  file" and its descriptor is closed (`os.fdopen` raised `IsADirectoryError` and it stayed open). The bound (256 MiB,
+  inclusive) and the verdicts do not change; tests: `TestBoundedReads` (the peaks, the bound inclusive on the three
+  reads, the folder).
 
 ## 0.2.0 (2026-12-06): verdicts change
 

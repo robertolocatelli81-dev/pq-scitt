@@ -54,14 +54,24 @@ class Refused(Exception):
     """A usage or input error: exit 2 with the reason."""
 
 
-def _read(path: str, limit: int = MAX_FILE) -> bytes:
-    """A regular file, read once, bounded (a FIFO or a device is refused, never waited on)."""
+def _open_regular(path: str):
+    """A regular file, opened for reading in bytes (a FIFO, a device or a folder is refused, never waited on; the
+    descriptor is closed on every refusal: os.fdopen on a folder raised and left it open)."""
     import stat
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
-    with os.fdopen(fd, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("%s: not a regular file" % path)
-        data = f.read(limit + 1)
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _read(path: str, limit: int = MAX_FILE) -> bytes:
+    """A regular file, read once, bounded."""
+    with _open_regular(path) as f:
+        data = strict_json.leggi_a_pezzi(f, limit)   # read(limit + 1) allocated the whole bound first
     if len(data) > limit:
         raise OSError("%s: larger than %d bytes" % (path, limit))
     return data
@@ -86,7 +96,7 @@ def _private_json(path: str) -> dict:
         why = filepriv.problema(f.fileno(), st)
         if why:
             raise Refused("anchor secret %s is not private: %s" % (path, why))
-        data = f.read(MAX_FILE + 1)
+        data = strict_json.leggi_a_pezzi(f, MAX_FILE)
     if len(data) > MAX_FILE:
         raise Refused("anchor secret %s: too large" % path)
     return strict_json.loads_object(data)
@@ -168,8 +178,19 @@ def _basename_only(name, what: str) -> str:
     return name
 
 
-def _sha3_file(path: str) -> str:
-    return hashlib.sha3_256(_read(path)).hexdigest()
+def _sha3_file(path: str, limit: int = MAX_FILE) -> str:
+    """SHA3-256 of a regular file of at most `limit` bytes, hashed in pieces of 1 MiB: a segment is never held whole
+    (through _read a segment near the bound cost twice its size: the pieces and their copy)."""
+    h, n = hashlib.sha3_256(), 0
+    with _open_regular(path) as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                return h.hexdigest()
+            n += len(b)
+            if n > limit:
+                raise OSError("%s: larger than %d bytes" % (path, limit))
+            h.update(b)
 
 
 @contextlib.contextmanager
