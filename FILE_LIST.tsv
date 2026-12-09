@@ -63,3 +63,4 @@ src/pq_scitt/anchors/keytool.py	20a9cb8cf8c20141bad78ffc88736ab5f0c28a74d9a84dbc
 tests/test_anchor_keytool.py	12f04a6b24fe0720aa5731d0f995927e93aaaf47d0ee763dce27925ff284d959	new	-
 tests/test_missing_core_field.py	77eb53410e763eef26ce8558233b13daf7769b997337d9d0facb7fa71ef9a9d3	new	-
 tests/test_check_tree_newline.py	994058663bcabf29e3a1dbc9f1b06f5f51b15ac80fafdced6150fa53c848a397	new	-
+.github/workflows/pypi.yml	5d65561662bb27e01f32fbaa8a41a069f2f6d4de70bdbb63f5dd84d5ed180633	new	-
