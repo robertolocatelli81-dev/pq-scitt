@@ -101,8 +101,8 @@ pip install --no-deps .
 ```
 
 `pip install .` alone also works and resolves `cryptography>=50.0.1` (the only required dependency). On macOS on Intel
-`cryptography` has no wheel since 49.0.0, so pip builds it from source, with Rust 1.83 or newer and
-OpenSSL, which must be 3.5 or newer for ML-DSA:
+`cryptography` has no wheel since 49.0.0, so pip builds it from source, with Rust (1.83 or newer for 50.0.2, 1.85 or
+newer for 51.0.1, the newest on 2026-12-10) and OpenSSL, which must be 3.5 or newer for ML-DSA:
 
 ```sh
 brew install rust openssl@3
