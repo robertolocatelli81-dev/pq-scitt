@@ -1,0 +1,640 @@
+"""RFC 3161 tokens over an export (docs/TIMESTAMP.md, RFC 9921 CTT). First what must pass, then every rule broken one at
+a time, then every byte of a token changed. The TSA is made on the spot (tests/tsa_locale.py)."""
+import contextlib
+import hashlib
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import tsa_locale as T  # noqa: E402
+from cryptography import x509  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa, rsa  # noqa: E402
+from cryptography.x509.oid import ExtendedKeyUsageOID  # noqa: E402
+
+from pq_scitt import cli  # noqa: E402
+from pq_scitt.scitt import cbor, export as sx, timestamp as tm, verify as sv  # noqa: E402
+
+IAT = 1_790_000_000            # 2026-09-21
+GIORNO = 86400
+VALIDA = (IAT - GIORNO, IAT + 100 * GIORNO)
+
+
+def _iso(t):
+    return T.data(t).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _righe(n):
+    out, prev = [], sx.GENESIS
+    for i in range(n):
+        r = {"idx": i, "ts": "2026-09-21T00:00:00Z", "data": {"n": i}, "prev_hash": prev}
+        prev = r["self_hash"] = sx.hash_riga_ops(r)
+        out.append(r)
+    return out
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ca = T.certificato("test root", ca=True)
+        cls.inter = T.certificato("test intermediate", cls.ca, ca=True, lunghezza=0)
+        cls.tsa = T.certificato("test TSA", cls.inter)
+        cls.radici = tm.carica_radici(T.pem(cls.ca[1]))
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+
+    def p(self, nome):
+        return os.path.join(self.d, nome)
+
+    def esporta(self, nome="e", alg=sx.ALG_ED25519, versione=2, n=3, ledger=None):
+        def f():
+            if alg == sx.ALG_MLDSA65:
+                return sx.firmatario_mldsa65(mldsa.MLDSA65PrivateKey.generate())
+            return sx.firmatario_ed25519(ed25519.Ed25519PrivateKey.generate(), alg)
+        self.k = f(), f(), f()
+        opz = dict(versione=2, validita=dict.fromkeys(sx.RUOLI, VALIDA), revocate=[], adesso=IAT) if versione == 2 else {}
+        es = sx.esporta(_righe(n), nome="prova", formato="ops", payload="chiaro", issuer=self.k[0], ts=self.k[1],
+                        politica=self.k[2], iss_issuer="i", iss_ts="t", **opz)
+        sx.scrivi_cartella(es, self.p(nome))
+        self.arg = dict(alg_statement=alg, alg_receipt=alg, chiave_ts=(alg, self.k[1].pub),
+                        chiave_politica=(alg, self.k[2].pub))
+        return self.p(nome)
+
+    def firma0(self, cartella):
+        return tm._foglia_0(cartella)[1].value[3]
+
+    def marca(self, cartella, quando, h="sha512", accuratezza=None, **kw):
+        kw.setdefault("certi", [self.inter[1]])
+        return T.token(T.tstinfo(tm.impronta(self.firma0(cartella), h), quando, h, accuratezza),
+                       kw.pop("tsa", self.tsa), **kw)
+
+    def metti(self, cartella, chiave=270, valore=None, foglia=0, dove="receipt"):
+        """Puts a header parameter in without any check (what an attacker can do: the header is unprotected)."""
+        f = os.path.join(cartella, "ts_%06d.cose" % foglia)
+        with open(f, "rb") as h:
+            t = cbor.loads(h.read())
+        if dove == "statement":
+            t.value[1][chiave] = valore
+        else:
+            r = cbor.loads(t.value[1][394][0])
+            r.value[1][chiave] = valore
+            t.value[1][394][0] = cbor.dumps(r)
+        with open(f, "wb") as h:
+            h.write(cbor.dumps(t))
+
+    def motivo(self, cartella, **kw):
+        kw.setdefault("radici_tsa", self.radici)
+        e = sv.verifica_cartella(cartella, **self.arg, **kw)
+        return None if e.ok else e.motivo
+
+
+class TestExport(Base):
+    def test_stamped_export_passes_every_algorithm_and_version(self):
+        for alg in (sx.ALG_ED25519, sx.ALG_EDDSA, sx.ALG_MLDSA65):
+            for versione in (1, 2):
+                with self.subTest(alg=alg, versione=versione):
+                    c = self.esporta("e%d_%d" % (-alg, versione), alg, versione)
+                    m = tm.allega(c, self.marca(c, IAT + 60, accuratezza=2), c + "_m", radici_tsa=self.radici, **self.arg)
+                    self.assertEqual((m.istante, m.accuratezza, m.entro, m.hash, m.tsa),
+                                     (IAT + 60, 2, IAT + 62, "sha512", "test TSA"))
+                    self.assertIsNone(self.motivo(c + "_m"))
+                    self.assertIsNone(self.motivo(c, radici_tsa=None))      # the original is as it was
+
+    def test_every_admitted_hash(self):
+        c = self.esporta()
+        for h in ("sha256", "sha384", "sha512"):
+            tm.allega(c, self.marca(c, IAT, h), self.p(h), radici_tsa=self.radici, **self.arg)
+
+    def test_required_and_never_ignored(self):
+        c = self.esporta()
+        self.assertEqual(self.motivo(c), "marca_assente")
+        tm.allega(c, self.marca(c, IAT), self.p("m"), radici_tsa=self.radici, **self.arg)
+        self.assertEqual(self.motivo(self.p("m"), radici_tsa=None), "header_non_protetto_fuori_profilo")
+        with self.assertRaises(tm.MarcaError):                              # one token, not two
+            tm.allega(self.p("m"), self.marca(c, IAT), self.p("mm"), radici_tsa=self.radici, **self.arg)
+        self.assertFalse(os.path.exists(self.p("mm")))
+
+    def test_wrong_place_and_ttc(self):
+        for chiave, foglia, dove in ((270, 1, "receipt"), (270, 0, "statement"), (269, 0, "receipt"), (269, 1, "receipt"),
+                                     (269, 0, "statement"), (271, 0, "receipt")):
+            for radici in (None, self.radici):
+                with self.subTest(chiave=chiave, foglia=foglia, dove=dove, radici=bool(radici)):
+                    c = self.esporta("%d%d%s%s" % (chiave, foglia, dove, bool(radici)))
+                    tok = self.marca(c, IAT)
+                    if radici:
+                        self.metti(c, 270, tok)
+                    self.metti(c, chiave, tok, foglia, dove)
+                    self.assertEqual(self.motivo(c, radici_tsa=radici), "header_non_protetto_fuori_profilo")
+
+    def test_token_of_another_signature_or_over_the_payload(self):
+        a = self.esporta("a")
+        tok_a = self.marca(a, IAT)
+        argomenti = self.arg
+        b = self.esporta("b")
+        self.assertNotEqual(argomenti, self.arg)
+        firma = self.firma0(b)
+        with open(os.path.join(b, "ts_000000.cose"), "rb") as f:
+            payload = cbor.loads(f.read()).value[2]
+        sbagliate = {
+            "another export": tok_a,
+            "payload, RFC 9921 5.1": T.token(T.tstinfo(hashlib.sha512(payload).digest(), IAT), self.tsa,
+                                             [self.inter[1]]),
+            "raw signature, without 0x5840": T.token(T.tstinfo(hashlib.sha512(firma).digest(), IAT),
+                                                     self.tsa, [self.inter[1]]),
+        }
+        for nome, tok in sbagliate.items():
+            with self.subTest(nome), self.assertRaises(tm.MarcaError) as e:
+                tm.allega(b, tok, self.p("x"), radici_tsa=self.radici, **self.arg)
+            self.assertEqual(e.exception.motivo, "marca_impronta")
+            self.assertFalse(os.path.exists(self.p("x")))
+
+    def test_time_rules(self):
+        fine = VALIDA[1]
+        for quando, acc, atteso in ((IAT, None, None), (IAT - 1, None, "iat_dopo_marca"), (IAT - 2, 2, None),
+                                    (fine, None, None), (fine + 1, None, "chiave_fuori_validita"),
+                                    (fine - 1, 2, "chiave_fuori_validita")):
+            with self.subTest(quando=quando, acc=acc):
+                c = self.esporta("t%d_%s" % (quando, acc))
+                self.metti(c, 270, self.marca(c, quando, accuratezza=acc))
+                self.assertEqual(self.motivo(c), atteso)
+
+    def test_signed_after_the_revocation(self):
+        """RFC 9921 5.1: the holder of a revoked key dates a signature back (iat is the signer's word); only the token
+        says when the signature existed."""
+        revoca = IAT + 10 * GIORNO
+        for ruolo in range(3):
+            for quando, acc, atteso in ((revoca - 1, None, None), (revoca, None, "chiave_revocata"),
+                                        (revoca + GIORNO, None, "chiave_revocata"), (revoca - 1, 1, "chiave_revocata")):
+                with self.subTest(ruolo=ruolo, quando=quando, acc=acc):
+                    c = self.esporta("r%d_%d_%s" % (ruolo, quando, acc))
+                    kid = self.k[ruolo].kid.hex()
+                    self.assertEqual(self.motivo(c, radici_tsa=None, revocate_esterne={kid: revoca}), "chiave_revocata")
+                    self.metti(c, 270, self.marca(c, quando, accuratezza=acc))
+                    self.assertEqual(self.motivo(c, revocate_esterne={kid: revoca}), atteso)
+                    self.assertEqual(self.motivo(c, revocate_esterne={kid: None}), "chiave_revocata")
+                    self.assertEqual(self.motivo(c, revocate_esterne=[kid]), "chiave_revocata")
+
+    def test_revocation_forms(self):
+        k, k2 = "a" * 32, "b" * 32
+        leggi = sv.leggi_revocate
+        self.assertEqual(leggi([k, k2 + "@1970-01-01T00:00:09Z"]), {k: None, k2: 9})
+        for coppia in ([k, k + "@1970-01-01T00:00:09Z"], [k + "@1970-01-01T00:00:09Z", k]):
+            self.assertEqual(leggi(coppia), {k: None})
+        self.assertEqual(leggi([k + "@1970-01-01T00:00:09Z", k + "@1970-01-01T00:00:05Z"]), {k: 5})
+        for storta in ("@", "@2026-13-01T00:00:00Z", "@2026-12-01", "@1", "@2026-12-01T00:00:00Z@"):
+            with self.subTest(storta), self.assertRaises(ValueError):
+                leggi([k + storta])
+        c = self.esporta()
+        for forma in ({k: "1"}, {k: True}, {k: 1.5}, {"x": 1}, {1: 1}, "a" * 32, 5):
+            with self.subTest(forma=forma):
+                self.assertEqual(self.motivo(c, radici_tsa=None, revocate_esterne=forma), "revocate_fuori_forma")
+
+    def test_extension_and_consistency(self):
+        c = self.esporta()
+        tm.allega(c, self.marca(c, IAT), self.p("m"), radici_tsa=self.radici, **self.arg)
+        opz = dict(nome="prova", formato="ops", payload="chiaro", issuer=self.k[0], ts=self.k[1], politica=self.k[2],
+                   iss_issuer="i", iss_ts="t", adesso=IAT + 50)
+        with self.assertRaises(sx.ExportError):
+            sx.estendi(self.p("m"), _righe(5), **opz)
+        sx.scrivi_cartella(sx.estendi(self.p("m"), _righe(5), radici_tsa=self.radici, **opz), self.p("n"))
+
+        def cons(vecchia, nuova, radici):
+            e = sv.verifica_consistenza(vecchia, nuova, radici_tsa=radici, **self.arg)
+            return None if e.ok else e.motivo
+        self.assertEqual(cons(self.p("m"), self.p("n"), self.radici), "marca_assente")     # the new one is not stamped
+        self.assertEqual(cons(self.p("m"), self.p("n"), None), "header_non_protetto_fuori_profilo")
+        self.assertIsNone(cons(c, self.p("n"), None))
+        tm.allega(self.p("n"), self.marca(self.p("n"), IAT + 60), self.p("nm"), radici_tsa=self.radici, **self.arg)
+        self.assertIsNone(cons(self.p("m"), self.p("nm"), self.radici))
+        self.assertIsNone(cons(c, self.p("nm"), self.radici))                               # the old one may be without
+
+
+def der_sha1(emittente, altro="1.2.840.10045.4.1", **kw):
+    """(key, certificate) with a certificate that says SHA-1 (or `altro`): `cryptography` does not sign one any more."""
+    k, c = T.certificato("sha1", emittente, **kw)
+    sha256, sha1 = T.oid("1.2.840.10045.4.3.2"), T.oid(altro)
+    tbs = T.seq(*(T.seq(sha1) if n.grezzo == T.seq(sha256) else n.grezzo
+                  for n in tm._uno(c.tbs_certificate_bytes, "tbs").figli()))
+    return k, x509.load_der_x509_certificate(T.seq(tbs, T.seq(sha1), T.tlv(3, b"\x00" + c.signature)))
+
+
+class TestToken(Base):
+    FIRMA = bytes(range(64))
+
+    def tst(self, quando=IAT, **kw):
+        return T.tstinfo(tm.impronta(self.FIRMA, "sha512"), quando, **kw)
+
+    def esito(self, tok, radici=None):
+        try:
+            return tm.verifica_token(tok, self.FIRMA, self.radici if radici is None else radici)
+        except tm.MarcaError as e:
+            self.assertIn(e.motivo, sv.MOTIVI)
+            return e.motivo
+
+    def test_good_tokens(self):
+        i = [self.inter[1]]
+        rsa_ = T.certificato("rsa", self.inter, chiave=rsa.generate_private_key(65537, 2048))
+        p521 = T.certificato("p521", self.inter, chiave=ec.generate_private_key(ec.SECP521R1()))
+        nome = T.tlv(0xA0, T.tlv(0xA4, self.tsa[1].subject.public_bytes()))
+        est = T.tlv(0xA1, T.seq(T.oid("1.2.3"), T.tlv(4, b"x")))
+        for etichetta, tok in {
+            "ec": T.token(self.tst(), self.tsa, i), "rsa": T.token(self.tst(), rsa_, i, h="sha512"),
+            "p521": T.token(self.tst(), p521, i), "ESS v1": T.token(self.tst(), self.tsa, i, ess="v1"),
+            "key id": T.token(self.tst(), self.tsa, i, ski=True),
+            "root in the token too": T.token(self.tst(), self.tsa, i + [self.ca[1]]),
+            "nonce, name, extension": T.token(self.tst(coda=T.tlv(1, b"\xff") + T.intero(9) + nome + est), self.tsa, i),
+            "unsigned attributes": T.token(self.tst(), self.tsa, i, non_firmati=T.tlv(0xA1, T.seq())),
+        }.items():
+            with self.subTest(etichetta):
+                self.assertIsInstance(self.esito(tok), tm.Marca)
+        self.assertEqual(self.esito(T.token(self.tst(tempo=b"20260921000000.25Z"), self.tsa, i)).entro % 60, 1)
+
+    def test_refused_tokens(self):
+        i = [self.inter[1]]
+        ts_, server = ExtendedKeyUsageOID.TIME_STAMPING, ExtendedKeyUsageOID.SERVER_AUTH
+        altra = T.certificato("test root", ca=True)                 # same name, another key
+        breve = T.certificato("short", self.inter, dal=IAT - 100, fino=IAT - 1)
+        vincoli = x509.NameConstraints(permitted_subtrees=[x509.DNSName("a.test")], excluded_subtrees=None)
+        ed = T.certificato("ed", self.ca, ca=True, chiave=ed25519.Ed25519PrivateKey.generate())
+        ignota = x509.UnrecognizedExtension(x509.ObjectIdentifier("1.2.3.4.5"), b"\x05\x00")
+
+        def sotto(**kw):
+            m = T.certificato("bad intermediate", self.ca, **{"ca": True, **kw})
+            return T.token(self.tst(), T.certificato("tsa", m), [m[1]])
+        profonda = T.certificato("second intermediate", self.inter, ca=True)     # self.inter has path length 0
+        casi = {
+            "signature changed": (T.token(self.tst(), self.tsa, i, firma_xor=1), "marca_non_valida"),
+            "signed by another key": (T.token(self.tst(), self.tsa, i, chiave=self.ca[0]), "marca_non_valida"),
+            "message-digest": (T.token(self.tst(), self.tsa, i, md=bytes(32)), "marca_non_valida"),
+            "no ESS": (T.token(self.tst(), self.tsa, i, ess=None), "marca_non_valida"),
+            "ESS of another": (T.token(self.tst(), self.tsa, i, ess_di=self.ca[1]), "marca_non_valida"),
+            "content-type": (T.token(self.tst(), self.tsa, i, tipo="1.2.3"), "marca_non_valida"),
+            "two signers": (T.token(self.tst(), self.tsa, i, firmatari=2), "marca_non_valida"),
+            "no signer": (T.token(self.tst(), self.tsa, i, firmatari=0), "marca_non_valida"),
+            "no certificate": (T.token(self.tst(), self.tsa, includi=False), "marca_non_valida"),
+            "no intermediate": (T.token(self.tst(), self.tsa), "marca_non_valida"),
+            "SHA-1 signature": (T.token(self.tst(), T.certificato("r", self.inter, chiave=rsa.generate_private_key(
+                65537, 2048)), i, h="sha1"), "marca_non_valida"),
+            "RSA 1024": (T.token(self.tst(), T.certificato("r", self.inter, chiave=rsa.generate_private_key(
+                65537, 1024)), i), "marca_non_valida"),
+            "curve": (T.token(self.tst(), T.certificato("k", self.inter, chiave=ec.generate_private_key(ec.SECP256K1())),
+                              i), "marca_non_valida"),
+            "EKU server": (T.token(self.tst(), T.certificato("s", self.inter, eku=(server,)), i), "marca_non_valida"),
+            "EKU two": (T.token(self.tst(), T.certificato("s", self.inter, eku=(ts_, server)), i), "marca_non_valida"),
+            "EKU none": (T.token(self.tst(), T.certificato("s", self.inter, eku=()), i), "marca_non_valida"),
+            "EKU not critical": (T.token(self.tst(), T.certificato("s", self.inter, eku_critico=False), i),
+                                 "marca_non_valida"),
+            "expired at genTime": (T.token(self.tst(), breve, i), "marca_non_valida"),
+            "intermediate expired": (sotto(fino=IAT - 1), "marca_non_valida"),
+            "intermediate not a CA": (sotto(ca=False, eku=()), "marca_non_valida"),
+            "intermediate without keyCertSign": (sotto(ku_ca=False), "marca_non_valida"),
+            "name constraints": (sotto(altre=[(vincoli, False)]), "marca_non_valida"),
+            "critical extension": (sotto(altre=[(ignota, True)]), "marca_non_valida"),
+            "path length": (T.token(self.tst(), T.certificato("tsa", profonda), [profonda[1], self.inter[1]]),
+                            "marca_non_valida"),
+            "TSTInfo critical extension": (T.token(self.tst(coda=T.tlv(0xA1, T.seq(T.oid("1.2.3"), T.tlv(1, b"\xff"),
+                                           T.tlv(4, b"")))), self.tsa, i), "marca_non_valida"),
+            "TSTInfo.tsa of another": (T.token(self.tst(coda=T.tlv(0xA0, T.tlv(0xA4, self.ca[1].subject.public_bytes()))),
+                                               self.tsa, i), "marca_non_valida"),
+            "imprint SHA-1": (T.token(T.tstinfo(bytes(20), IAT, "sha1"), self.tsa, i), "marca_non_valida"),
+            "imprint": (T.token(T.tstinfo(bytes(64), IAT), self.tsa, i), "marca_impronta"),
+            "members out of order": (T.token(self.tst(coda=T.intero(9) + T.tlv(1, b"\xff")), self.tsa, i),
+                                     "marca_fuori_forma"),
+            "ordering FALSE": (T.token(self.tst(coda=T.tlv(1, b"\x00")), self.tsa, i), "marca_fuori_forma"),
+            "trailing byte": (T.token(self.tst(), self.tsa, i) + b"\x00", "marca_fuori_forma"),
+            "ContentInfo of another type": (T.token(self.tst(), self.tsa, i, tipo_ci="1.2.3"), "marca_fuori_forma"),
+            "SignedData version": (T.token(self.tst(), self.tsa, i, versione=4), "marca_fuori_forma"),
+            "eContentType": (T.token(self.tst(), self.tsa, i, econtent="1.2.3"), "marca_fuori_forma"),
+            "two eContents": (T.token(self.tst(), self.tsa, i, contenuti=2), "marca_fuori_forma"),
+            "CRLs": (T.token(self.tst(), self.tsa, i, crls=T.tlv(0xA1, b"")), "marca_fuori_forma"),
+            "SignerInfo version": (T.token(self.tst(), self.tsa, i, si_versione=2), "marca_fuori_forma"),
+            "hash not in digestAlgorithms": (T.token(self.tst(), self.tsa, i, h_elenco="sha512"), "marca_fuori_forma"),
+            "two values in content": (T.seq(T.oid("1.2.840.113549.1.7.2"), T.tlv(0xA0, tm._uno(T.token(
+                self.tst(), self.tsa, i), "").figli()[1].valore * 2)), "marca_fuori_forma"),
+            "a member more in SignedData": (T.token(self.tst(), self.tsa, i, crls=T.tlv(0x31, b"")), "marca_fuori_forma"),
+            "key id of another": (T.token(self.tst(), self.tsa, ski=True, includi=False, altri_certi=[
+                self.inter[1]]), "marca_non_valida"),
+            "TSTInfo version": (T.token(self.tst().replace(T.intero(1), T.intero(2), 1), self.tsa, i), "marca_fuori_forma"),
+            "TSTInfo.tsa twice": (T.token(self.tst(coda=T.tlv(0xA0, T.tlv(0xA4, self.tsa[1].subject.public_bytes()) * 2)),
+                                          self.tsa, i), "marca_non_valida"),
+            "TSTInfo.tsa not a name": (T.token(self.tst(coda=T.tlv(0xA0, T.tlv(0xA1, self.tsa[1].subject.public_bytes()))),
+                                               self.tsa, i), "marca_non_valida"),
+            "intermediate not a CA, with keyCertSign": (sotto(ca=False, eku=(), ku_ca=True), "marca_non_valida"),
+            "intermediate without basicConstraints": (sotto(bc=False), "marca_non_valida"),
+            "certificate signed with Ed25519": (T.token(self.tst(), T.certificato("e", ed), [ed[1]]), "marca_non_valida"),
+        }
+        h2, h1 = (T.tlv(4, hashlib.new(h, T.der(self.tsa[1])).digest()) for h in ("sha256", "sha1"))
+        emittente = T.seq(T.tlv(0xA4, self.tsa[1].issuer.public_bytes()))
+        serie = T.intero(self.tsa[1].serial_number)
+        for nome_, ess, atteso in (
+                ("ESS empty", b"", "marca_fuori_forma"),
+                ("ESS hash SHA-1", T.seq(T.alg(T.SHA["sha1"]), h1), "marca_non_valida"),
+                ("ESS hash alone", T.seq(T.alg(T.SHA["sha256"])), "marca_non_valida"),
+                ("ESS another serial", T.seq(h2, T.seq(emittente, T.intero(5))), "marca_non_valida"),
+                ("ESS another issuer", T.seq(h2, T.seq(T.seq(T.tlv(0xA4, self.ca[1].subject.public_bytes())), serie)),
+                 "marca_non_valida"),
+                ("ESS a member more", T.seq(h2, T.seq(emittente, serie), T.intero(5)), "marca_fuori_forma")):
+            casi[nome_] = (T.token(self.tst(), self.tsa, i, ess=ess), atteso)
+        self.assertIsInstance(self.esito(T.token(self.tst(), self.tsa, i, ess=T.seq(
+            T.alg(T.SHA["sha256"]), h2, T.seq(emittente, serie)))), tm.Marca)
+        casi["attribute twice"] = (T.token(self.tst(), self.tsa, i, extra=[T.seq(T.oid("1.2.840.113549.1.9.3"),
+                                   T.set_of(T.oid("1.2.3")))]), "marca_fuori_forma")
+        casi["keyUsage without signature"] = (T.token(self.tst(), T.certificato("k", self.inter, ku_firma=False), i),
+                                              "marca_non_valida")
+        casi["certificate signed with SHA-1"] = (T.token(self.tst(), der_sha1(self.inter), i), "marca_non_valida")
+        casi["certificate signed with an algorithm the library does not know"] = (
+            T.token(self.tst(), der_sha1(self.inter, "1.2.840.10045.4.3.127"), i), "marca_non_valida")
+        ignoto = der_sha1(self.ca, "1.2.840.10045.4.3.127", ca=True)      # the same in an issuer, met while climbing
+        casi["issuer signed with an algorithm the library does not know"] = (
+            T.token(self.tst(), T.certificato("t", ignoto), [ignoto[1]]), "marca_non_valida")
+        casi["accuracy of 2**31 seconds"] = (T.token(self.tst(coda=T.seq(T.intero(1 << 31))), self.tsa, i), "marca_fuori_forma")
+        casi["accuracy 1000 ms"] = (T.token(self.tst(coda=T.seq(T.intero(1000, 0x80))), self.tsa, i), "marca_fuori_forma")
+        casi["accuracy twice"] = (T.token(self.tst(coda=T.seq(T.intero(1), T.intero(1))), self.tsa, i), "marca_fuori_forma")
+        casi["accuracy below 0"] = (T.token(self.tst(coda=T.seq(T.intero(-1))), self.tsa, i), "marca_fuori_forma")
+        for t in (b"20260921000000", b"20260921000000.0Z", b"20260921000000.10Z", b"20261321000000Z", b"20260921000060Z",
+                  b"260921000000Z", b"20260921000000+0100", b"2026092100000\xb2Z", b""):
+            casi["genTime %r" % t] = (T.token(self.tst(tempo=t), self.tsa, i), "marca_fuori_forma")
+        for etichetta, (tok, atteso) in casi.items():
+            with self.subTest(etichetta):
+                self.assertEqual(self.esito(tok), atteso)
+        with self.assertRaises(tm.MarcaError) as e:     # refused for what it says, before any signature is tried
+            tm.verifica_token(casi["certificate signed with an algorithm the library does not know"][0], self.FIRMA,
+                              self.radici)
+        self.assertIn("signed with a hash not admitted", e.exception.dettaglio)
+        with self.assertRaises(tm.MarcaError) as e:     # found by its key id, or not at all
+            tm.verifica_token(casi["key id of another"][0], self.FIRMA, self.radici)
+        self.assertIn("does not hold its signer's certificate", e.exception.dettaglio)
+
+        class Illeggibile:
+            def public_key(self):
+                raise tm.UnsupportedAlgorithm("x")
+        with self.assertRaises(tm.MarcaError):
+            tm._firma_tsa(Illeggibile(), "1.2.840.10045.4.3.2", "sha256", b"", b"")
+        buono = T.token(self.tst(), self.tsa, i)
+        self.assertEqual(self.esito(buono, tm.carica_radici(T.pem(altra[1]))), "marca_non_valida")
+        self.assertEqual(self.esito(buono, []), "marca_non_valida")
+        for cosa in (None, "x", 5, bytearray(buono), b"", buono + bytes(tm.MAX_TOKEN)):
+            self.assertEqual(self.esito(cosa), "marca_fuori_forma")
+
+    def test_bounds(self):
+        """The last value that passes and the first that does not."""
+        i = [self.inter[1]]
+        for quando, dal, fino, passa in ((IAT, IAT, IAT, True), (IAT, IAT + 1, IAT + 9, False), (IAT, IAT - 9, IAT - 1, False)):
+            tok = T.token(self.tst(quando), T.certificato("b", self.inter, dal=dal, fino=fino), i)
+            self.assertEqual(isinstance(self.esito(tok), tm.Marca), passa, (dal, fino))
+        for coda, atteso in ((T.intero(0), 0), (T.intero((1 << 31) - 1), (1 << 31) - 1), (T.intero(1, 0x80), 1), (T.intero(999, 0x80), 1), (T.intero(1, 0x81), 1),
+                             (T.intero(2) + T.intero(999, 0x80) + T.intero(999, 0x81), 3), (T.intero(0, 0x80), None),
+                             (T.intero(0, 0x81), None), (T.intero(1, 0x81) + T.intero(1, 0x80), None)):
+            e = self.esito(T.token(self.tst(coda=T.seq(coda)), self.tsa, i))
+            if atteso is None:
+                self.assertEqual(e, "marca_fuori_forma", coda)
+            else:
+                self.assertEqual(e.entro, IAT + atteso, coda)
+        # one signer, `n` intermediates: MAX_CATENA issuers, the anchor included
+        for n, passa in ((tm.MAX_CATENA - 1, True), (tm.MAX_CATENA, False)):
+            catena = [T.certificato("m0", self.ca, ca=True)]
+            for j in range(1, n):
+                catena.append(T.certificato("m%d" % j, catena[-1], ca=True))
+            tok = T.token(self.tst(), T.certificato("t", catena[-1]), [c for _, c in catena])
+            self.assertEqual(isinstance(self.esito(tok), tm.Marca), passa, n)
+        self.assertEqual(tm._limite(bytes(tm.MAX_TOKEN)), bytes(tm.MAX_TOKEN))
+        with self.assertRaises(tm.MarcaError):
+            tm._limite(bytes(tm.MAX_TOKEN + 1))
+
+    def test_der_reader(self):
+        """Only DER: every value has one encoding."""
+        self.assertEqual([tm._uno(b, "").valore for b in (b"\x04\x00", b"\x04\x7f" + bytes(127), b"\x04\x81\x80" + bytes(128),
+                                                           b"\x04\x82\x01\x00" + bytes(256), b"\x04\x84\x01\x00\x00\x00" + bytes(1 << 24))],
+                         [bytes(n) for n in (0, 127, 128, 256, 1 << 24)])
+        for b in (b"", b"\x04", b"\x04\x01", b"\x1f\x01\x00", b"\x04\x80", b"\x04\x80\x00\x00", b"\x04\x80" + bytes(128), b"\x04\x81", b"\x04\x82\x01",
+                  b"\x04\x81\x7f" + bytes(127), b"\x04\x81\x00", b"\x04\x82\x00\x80" + bytes(128),
+                  b"\x04\x85\x00\x00\x00\x00\x01\x00", b"\x04\x85\x01\x00\x00\x00\x00", b"\x04\xff\x00", b"\x04\x00\x00"):
+            with self.subTest(b[:8].hex()), self.assertRaises(tm.MarcaError) as e:
+                tm._uno(b, "")
+            self.assertEqual(e.exception.motivo, "marca_fuori_forma")
+        for b, n in ((b"\x00", 0), (b"\x7f", 127), (b"\x00\x80", 128), (b"\x80", -128), (b"\xff\x7f", -129), (b"\xff", -1)):
+            self.assertEqual(tm._intero(tm._uno(T.tlv(2, b), ""), ""), n)
+        for b in (b"", b"\x00\x00", b"\x00\x7f", b"\xff\x80", b"\xff\xff"):
+            with self.subTest(b.hex()), self.assertRaises(tm.MarcaError):
+                tm._intero(tm._uno(T.tlv(2, b), ""), "")
+        for o in ("0.0", "0.39", "1.0", "1.39", "2.0", "2.999.3", "1.2.840.113549.1.7.2", "2.16.840.1.101.3.4.2.1", "1.2.127.128"):
+            self.assertEqual(tm._oid(tm._uno(T.oid(o), ""), ""), o)
+        for b in (b"", b"\x80", b"\x2a\x86", b"\x2a\x80\x01", b"\x80\x2a"):
+            with self.subTest(b.hex()), self.assertRaises(tm.MarcaError):
+                tm._oid(tm._uno(T.tlv(6, b), ""), "")
+        with self.assertRaises(tm.MarcaError):
+            tm._uno(b"\x04\x00", "").figli()                                     # primitive
+        for n in (1, 4):
+            with self.assertRaises(tm.MarcaError):
+                tm._seq(tm._uno(T.seq(*[T.intero(0)] * n), ""), "", 2, 3)
+        with self.assertRaises(tm.MarcaError):
+            tm._set(tm._uno(T.tlv(0x31, T.intero(2) + T.intero(1)), ""), 0x31, "")  # SET OF out of order
+        with self.assertRaises(tm.MarcaError):
+            tm._algoritmo(tm._uno(T.seq(T.oid("1.2.3"), T.intero(1)), ""), "")    # parameters
+        for b in (T.seq(T.seq(T.intero(0))), T.seq(T.seq(T.intero(2)), b"\x30\x00"), T.seq(T.seq(T.intero(2)))):
+            with self.assertRaises(tm.MarcaError) as e:
+                tm.token_da_risposta(b)
+            self.assertEqual(e.exception.motivo, "marca_non_valida")
+        self.assertEqual(tm.token_da_risposta(T.risposta(b"\x30\x00", 1)), b"\x30\x00")      # grantedWithMods
+
+    def test_cross_signed_certificates_do_not_multiply_the_work(self):
+        k = ec.generate_private_key(ec.SECP256R1())
+        giro = [T.certificato("loop", (k, T.certificato("loop", ca=True, chiave=k)[1]), ca=True, chiave=k)
+                for _ in range(tm.MAX_CERTIFICATI - 1)]
+        chiamate = []
+        vera = tm._problema_ca
+        tm._problema_ca = lambda *a: chiamate.append(1) or vera(*a)
+        try:
+            self.assertEqual(self.esito(T.token(self.tst(), T.certificato("tsa", giro[0]), [c for _, c in giro])),
+                             "marca_non_valida")
+        finally:
+            tm._problema_ca = vera
+        self.assertLessEqual(len(chiamate), tm.MAX_CERTIFICATI)
+        self.assertEqual(self.esito(T.token(self.tst(), self.tsa, [self.inter[1]] * tm.MAX_CERTIFICATI)),
+                         "marca_fuori_forma")
+
+    def test_every_byte_changed_is_refused(self):
+        """No byte of a token without unsigned parts can change: 3 changes for each, and every truncation."""
+        tsa = T.certificato("direct", self.ca)
+        tok = T.token(self.tst(accuratezza=1), tsa)
+        self.assertIsInstance(self.esito(tok), tm.Marca)
+        passati = [(n, x) for n in range(len(tok)) for x in (1, 0x80, 0xFF)
+                   if isinstance(self.esito(tok[:n] + bytes([tok[n] ^ x]) + tok[n + 1:]), tm.Marca)]
+        self.assertEqual(passati, [])
+        self.assertEqual({self.esito(tok[:n]) for n in range(len(tok))}, {"marca_fuori_forma"})
+
+
+@unittest.skipUnless(shutil.which("openssl"), "no openssl on PATH")
+class TestOpenssl(Base):
+    """The same tokens judged by `openssl ts`, code this package never calls."""
+
+    def ts(self, *a):
+        return subprocess.run(["openssl", "ts", *a], capture_output=True, timeout=60)
+
+    def test_request_and_token(self):
+        firma = bytes(range(64))
+        with open(self.p("q"), "wb") as f:
+            f.write(tm.richiesta(firma))
+        out = self.ts("-query", "-in", self.p("q"), "-text").stdout.decode("ascii", "replace")
+        for riga in ("Version: 1", "Hash Algorithm: sha512", "Certificate required: yes", "Nonce: unspecified"):
+            self.assertIn(riga, out)
+        for nome, c in (("ca", self.ca), ("inter", self.inter)):
+            with open(self.p(nome), "wb") as f:
+                f.write(T.pem(c[1]))
+        tst = T.tstinfo(tm.impronta(firma, "sha512"), IAT, accuratezza=1)
+        for nome, kw, atteso in (("good", {}, True), ("good, ESS v1", {"ess": "v1"}, True), ("signature", {"firma_xor": 1}, False),
+                                 ("digest", {"md": bytes(32)}, False), ("other signer in ESS", {"ess_di": self.ca[1]}, False)):
+            with self.subTest(nome):
+                tok = T.token(tst, self.tsa, [self.inter[1]], **kw)
+                with open(self.p("r"), "wb") as f:
+                    f.write(T.risposta(tok))
+                r = self.ts("-verify", "-in", self.p("r"), "-queryfile", self.p("q"), "-CAfile", self.p("ca"),
+                            "-untrusted", self.p("inter"))
+                self.assertEqual(r.returncode == 0, atteso, r.stderr)
+                try:
+                    nostro = isinstance(tm.verifica_token(tok, firma, self.radici), tm.Marca)
+                except tm.MarcaError:
+                    nostro = False
+                self.assertEqual(nostro, atteso)
+
+
+class TestNameOnScreen(unittest.TestCase):
+    def test_the_name_of_the_tsa_cannot_write_another_line(self):
+        riga = sv.descrivi_marca(tm.Marca(tm.Fraction(IAT), None, "sha256", "TSA é\nOK 4 leaves\x1b[2K\u202e"))
+        self.assertTrue(riga.isprintable(), ascii(riga))
+        self.assertIn("TSA é?OK 4 leaves?[2K?", riga)
+
+    def test_the_time_on_screen_is_t_of_rule_7(self):
+        F = tm.Fraction
+        for istante, acc, atteso in (
+                (F(IAT), None, "%s (accuracy not stated; " % _iso(IAT)),
+                (F(IAT) + F(1, 4), None, "%s (accuracy not stated; " % _iso(IAT + 1)),       # rounded up, never down
+                (F(IAT), F(2), "%s (accuracy 2 s, included; " % _iso(IAT + 2)),
+                (F(IAT), F(1, 10 ** 6), "%s (accuracy 0.000001 s, included; " % _iso(IAT + 1)),
+                (F(IAT), F((1 << 31) - 1) + F(999999, 10 ** 6), "%s (accuracy 2147483647.999999 s, included; " % _iso(IAT + (1 << 31))),
+                (F(-300_000_000), None, "1960-06-29T18:40:00Z (accuracy not stated; "),        # before the epoch: no OSError
+                (F(253402300799), F(5), "second 253402300804 of the epoch (accuracy 5 s, included; ")):   # past 9999-12-31
+            with self.subTest(atteso):
+                self.assertIn("signatures existed at " + atteso, sv.descrivi_marca(tm.Marca(istante, acc, "sha256", "x")))
+
+
+class TestRfc9921(Base):
+    """Values of RFC 9921, section 3.1.1 and Appendix A. The two tokens of the appendix are not copied here (their
+    certificates hold a person's e-mail address), only what they stamp."""
+    FIRMA = bytes.fromhex("8eb33e4ca31d1c465ab05aac34cc6b23d58fef5c083106c4d25a91aef0b0117e"
+                          "2af9a291aa32e14ab834dc56ed2a223444547e01f11d3b0916e5a4c345cacb36")
+    IMPRONTA = "44c2419d131d53d55584b5dd33b788c24e551c6d44b1afc8b2b85e6954763b4e"
+    A2 = "dd9471efe743c4051335df8f6d2882f3badc387700f7ed3f7091672a3eeaf7c8"
+
+    def test_imprint_of_section_3_1_1(self):
+        self.assertEqual(tm.impronta(self.FIRMA, "sha256").hex(), self.IMPRONTA)
+
+    def test_what_the_tokens_stamp(self):
+        """A.1 (TTC) stamps the payload; A.2 (CTT) has another imprint (erratum 9177, reported on 2026-09-13, not yet
+        verified by the RFC Editor on 2026-12-10): neither passes over the signature."""
+        for nome, h, passa in (("3.1.1", self.IMPRONTA, True), ("A.2", self.A2, False),
+                               ("A.1", hashlib.sha256(b"This is the content.").hexdigest(), False)):
+            with self.subTest(nome):
+                tok = T.token(T.tstinfo(bytes.fromhex(h), IAT, "sha256"), self.tsa, [self.inter[1]])
+                if passa:
+                    self.assertEqual(tm.verifica_token(tok, self.FIRMA, self.radici).istante, IAT)
+                else:
+                    with self.assertRaises(tm.MarcaError) as e:
+                        tm.verifica_token(tok, self.FIRMA, self.radici)
+                    self.assertEqual(e.exception.motivo, "marca_impronta")
+
+
+class TestCli(Base):
+    def lancia(self, *a):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                rc = cli.main(list(a))
+            except SystemExit as e:
+                rc = e.code
+        return rc, out.getvalue()
+
+    def scrivi(self, nome, dati):
+        with open(self.p(nome), "wb") as f:
+            f.write(dati)
+        return self.p(nome)
+
+    def test_round_trip(self):
+        c = self.esporta()
+        pub = ["--alg", "-19", "--ts-pub", self.k[1].pub.hex(), "--politica-pub", self.k[2].pub.hex()]
+        ca = self.scrivi("ca.pem", T.pem(self.ca[1]))
+        self.assertEqual(self.lancia("timestamp", "request", c, self.p("q.tsq"))[0], 0)
+        self.assertEqual(self.lancia("timestamp", "request", c, self.p("q.tsq"))[0], 1)        # never over a file
+        with open(self.p("q.tsq"), "rb") as f:
+            q = tm._uno(f.read(), "request").figli()
+        self.assertEqual([n.grezzo for n in (q[0], q[2])], [b"\x02\x01\x01", b"\x01\x01\xff"])
+        self.assertEqual(q[1].figli()[0].grezzo, T.alg(T.SHA["sha512"]))
+        self.assertEqual(q[1].figli()[1].valore, tm.impronta(self.firma0(c), "sha512"))
+
+        tok = self.marca(c, IAT + 5)
+        r = self.scrivi("r.tsr", T.risposta(tok))
+        rc, out = self.lancia("timestamp", "attach", c, r, self.p("m"), "--tsa-ca", ca, *pub)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("signatures existed at %s (accuracy not stated; TSA test TSA)" % _iso(IAT + 5), out)
+        self.assertEqual(self.lancia("timestamp", "attach", c, r, self.p("m"), "--tsa-ca", ca, *pub)[0], 1)
+        rc, out = self.lancia("verify", self.p("m"), *pub, "--tsa-ca", ca)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("signatures existed at", out)
+        kid = self.k[0].kid.hex()
+        for extra, atteso, parola in ((["--revocata", kid + "@" + _iso(IAT + 6)], 0, "OK"),
+                                      (["--revocata", kid + "@" + _iso(IAT + 5)], 1, "chiave_revocata"),
+                                      (["--revocata", kid], 1, "chiave_revocata"),
+                                      (["--revocata", kid + "@x"], 2, "revocate_fuori_forma"),
+                                      (["--revocata", kid + "@" + "".join(chr(0x660 + int(c)) for c in _iso(IAT + 6)[:4])
+                                        + _iso(IAT + 6)[4:]], 2, "revocate_fuori_forma"),   # a year in other digits
+                                      (["--tsa-ca", ca], 2, "repeated")):
+            with self.subTest(extra=extra[-1][32:]):
+                rc, out = self.lancia("verify", self.p("m"), *pub, "--tsa-ca", ca, *extra)
+                self.assertEqual(rc, atteso, out)
+                self.assertIn(parola, out)
+        self.assertEqual(self.lancia("verify", self.p("m"), *pub)[0], 1)
+        self.assertEqual(self.lancia("verify", c, *pub, "--tsa-ca", ca)[0], 1)
+        self.assertEqual(self.lancia("verify", c, *pub)[0], 0)
+
+        # what is copied is what the verifier would read: nothing else of the folder reaches the new one
+        for nome, metti in (("a folder", lambda p: os.mkdir(p)), ("a link to a device", lambda p: os.symlink(os.devnull, p)),
+                            ("a pipe", lambda p: os.mkfifo(p)), ("a file over the bound", lambda p: self.scrivi(p, bytes(cbor.MAX_BYTES + 1)))):
+            if (nome == "a pipe" and not hasattr(os, "mkfifo")) or (nome == "a link to a device" and os.name == "nt"):
+                continue
+            with self.subTest(nome):
+                o = self.p("ostile")
+                shutil.copytree(c, o)
+                metti(os.path.join(o, "in_piu"))
+                rc, out = self.lancia("timestamp", "attach", o, r, self.p("z"), "--tsa-ca", ca, *pub)
+                self.assertEqual((rc, "in_piu: not a file of an export" in out, os.path.exists(self.p("z"))), (1, True, False), out)
+                shutil.rmtree(o)
+        o = self.p("con_altro")
+        shutil.copytree(c, o)
+        self.scrivi(os.path.join(o, "note.txt"), b"x")
+        self.assertEqual(self.lancia("timestamp", "attach", o, r, os.path.join(o, "dentro"), "--tsa-ca", ca, *pub)[0], 0)
+        self.assertEqual(sorted(os.listdir(os.path.join(o, "dentro"))), sorted(os.listdir(c) + ["note.txt"]))
+
+        for nome, dati in (("no", T.risposta(b"", 2)), ("storta", b"\x30"), ("solo il token", tok), ("vuota", b"")):
+            with self.subTest(nome):
+                rc, out = self.lancia("timestamp", "attach", c, self.scrivi("s.tsr", dati), self.p("z"), "--tsa-ca", ca, *pub)
+                self.assertEqual(rc, 1, out)
+                self.assertFalse(os.path.exists(self.p("z")))
+        for cattiva in (self.scrivi("x.pem", b"x"), self.p("assente"), self.d):
+            self.assertEqual(self.lancia("verify", self.p("m"), *pub, "--tsa-ca", cattiva)[0], 2)
+            self.assertEqual(self.lancia("timestamp", "attach", c, r, self.p("z"), "--tsa-ca", cattiva, *pub)[0], 2)
+        self.assertEqual(self.lancia("timestamp", "request", self.d, self.p("q2"))[0], 1)
+        self.scrivi("ts_000000.cose", b"\x01")
+        rc, out = self.lancia("timestamp", "request", self.d, self.p("q2"))
+        self.assertEqual((rc, "not a Transparent Statement" in out, os.path.exists(self.p("q2"))), (1, True, False), out)
+        self.assertEqual(self.lancia("export", "l", "u", "--nome", "a", "--payload", "chiaro", "--tsa-ca", ca)[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -164,7 +164,8 @@ class AnchorKey:
 
     @classmethod
     def from_secret(cls, meta: dict) -> "AnchorKey":
-        be = meta["backend"]; param = meta["param"]
+        be = meta["backend"]
+        param = meta["param"]
         if be == "oqs":
             _resolve_backend("oqs", param)
             import oqs
@@ -265,7 +266,8 @@ def verify_anchor(anchor: dict, pub: Optional[Any] = None) -> bool:
         if schema == SCHEMA:
             if keys != _KEYS_V2:                       # closed format: no unknown or missing fields
                 return False
-            backend = anchor["backend"]; legacy = False
+            backend = anchor["backend"]
+            legacy = False
         elif schema == SCHEMA_V1:
             if not (_KEYS_V1 <= keys <= _KEYS_V2):
                 return False
@@ -273,7 +275,9 @@ def verify_anchor(anchor: dict, pub: Optional[Any] = None) -> bool:
             legacy = backend == "slhdsa"               # v1 slhdsa = Bare; v1 oqs = already pure
         else:
             return False
-        param = anchor["param"]; root = anchor["root"]; ts = anchor["ts"]
+        param = anchor["param"]
+        root = anchor["root"]
+        ts = anchor["ts"]
         if backend not in _BACKENDS or param not in PARAMS or not isinstance(root, str) or not root \
                 or isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts != ts or ts in (float("inf"), float("-inf")) \
                 or not isinstance(anchor["sig"], str) or not isinstance(anchor["pub"], str):
@@ -330,7 +334,8 @@ def self_test(param_name: str = DEFAULT_PARAM, backend: str = DEFAULT_BACKEND) -
     ]
     all_ok = True
     for name, ok in checks:
-        print(f"[{'OK ' if ok else 'FAIL'}] {name}"); all_ok = all_ok and ok
+        print(f"[{'OK ' if ok else 'FAIL'}] {name}")
+        all_ok = all_ok and ok
     print(f"\nself_test SLH-DSA (backend={ak.backend}, {param_name}): {'PASS' if all_ok else 'FAIL'}")
     return all_ok
 

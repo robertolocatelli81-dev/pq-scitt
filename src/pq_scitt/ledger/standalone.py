@@ -836,7 +836,7 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
     idx_ok = True
     for i, e in enumerate(entries):
         idx = e.get("idx")
-        if isinstance(idx, bool) or idx != i:   # True == 1 in Python: a boolean idx is NOT sequential (r5)
+        if isinstance(idx, bool) or idx != i:   # True == 1 in Python: a boolean idx is NOT sequential (r5)  # classe-ok: C59 floats are refused by the JSON reader
             idx_ok = False
             errors.append({"line": i, "error": f"idx_mismatch: expected {i}, got " + (json.dumps(idx, ensure_ascii=False, separators=(",", ":")) if "idx" in e else "(missing)")})   # 0.20.0: absent ≠ null ≠ "1"
 
@@ -900,7 +900,7 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
 
     receipt: Dict = {
         "verified_utc": started,
-        "verifier": "pq-scitt ledger.standalone 0.2.1 (stdlib-only)",
+        "verifier": "pq-scitt ledger.standalone 0.3.0 (stdlib-only)",
         "path": path,
         "algorithm_used": algo,
         "algorithm_supported": list(SUPPORTED_ALGOS),
@@ -965,7 +965,7 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
 
 @receipt_cli
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = Parser(allow_abbrev=False, 
+    parser = Parser(allow_abbrev=False,
         prog="pq-scitt verify-ledger-standalone",
         description="Independent verification of a hash-chained .jsonl ledger (Python standard library only).",
     )

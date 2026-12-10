@@ -115,5 +115,5 @@ if FAIL:
     print(f"  \033[31m({FAIL} FAILED)\033[0m")
     sys.exit(1)
 else:
-    print(f"  \033[32m✓ ALL OK\033[0m")
+    print("  \033[32m✓ ALL OK\033[0m")
     sys.exit(0)

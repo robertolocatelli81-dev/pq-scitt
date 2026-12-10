@@ -1185,15 +1185,16 @@ except ImportError:   # origin branch: the same import here
 
 @receipt_cli
 def main(argv=None) -> int:  # pragma: no cover - thin CLI
-    import argparse
     p = Parser(prog="pq-scitt kms",
                                 description="KMS/HSM signing backends for pq-scitt.")
     sub = p.add_subparsers(dest="cmd")
     for c in ("pubkey", "keygen-hsm", "selftest"):
-        s = sub.add_parser(c); s.add_argument("--backend", required=True)
+        s = sub.add_parser(c)
+        s.add_argument("--backend", required=True)
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
     if not a.cmd:
-        p.print_help(); return 2
+        p.print_help()
+        return 2
     try:   # 08/11/2026: a backend that refuses (PIN, token, network, timeout, URI) = one line, exit 1, no traceback
         return _main_cmd(a)
     except (RuntimeError, ValueError, OSError) as e:
@@ -1207,10 +1208,13 @@ def _main_cmd(a) -> int:
     be = backend_from_uri(a.backend)
     if a.cmd == "keygen-hsm":
         if not isinstance(be, Pkcs11Backend):
-            say("keygen-hsm only applies to pkcs11 backends\n"); return 2
-        emit(json.dumps({"public_key_hex": be.keygen(), **be.describe()}, indent=1)); return 0
+            say("keygen-hsm only applies to pkcs11 backends\n")
+            return 2
+        emit(json.dumps({"public_key_hex": be.keygen(), **be.describe()}, indent=1))
+        return 0
     if a.cmd == "pubkey":
-        emit(json.dumps({"public_key_hex": be.public_key_hex(), **be.describe()}, indent=1)); return 0
+        emit(json.dumps({"public_key_hex": be.public_key_hex(), **be.describe()}, indent=1))
+        return 0
     if a.cmd == "selftest":
         msg = b"cryptovalid-kms-selftest"
         sig = be.sign(msg)
@@ -1220,7 +1224,8 @@ def _main_cmd(a) -> int:
             Ed25519PublicKey.from_public_bytes(bytes.fromhex(be.public_key_hex())).verify(sig, msg)
         except InvalidSignature:
             raise RuntimeError("the backend signature does not verify with the backend public key") from None
-        emit(json.dumps({"selftest": "ok", **be.describe()}, indent=1)); return 0
+        emit(json.dumps({"selftest": "ok", **be.describe()}, indent=1))
+        return 0
     return 2
 
 

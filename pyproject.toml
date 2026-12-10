@@ -28,3 +28,12 @@ packages = ["pq_scitt", "pq_scitt.scitt", "pq_scitt.anchors", "pq_scitt.ledger",
 
 [tool.setuptools.dynamic]
 version = { attr = "pq_scitt.__version__" }
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = ["build", "src/pq_scitt/_nucleo"]   # _nucleo is copied unmodified
+
+[tool.ruff.lint]
+select = ["F", "E", "W"]
+ignore = ["E501", "E741"]

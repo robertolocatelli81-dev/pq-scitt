@@ -4,4 +4,5 @@ recursive-include requirements *.txt
 recursive-include tests *.py
 recursive-include tests/data *.json
 recursive-include examples *.jsonl
+recursive-include docs *.md
 global-exclude __pycache__ *.py[cod]

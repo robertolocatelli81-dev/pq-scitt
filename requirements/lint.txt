@@ -1,0 +1,3 @@
+# ruff for the CI job on Linux x86-64 (PyPI JSON API, 2026-12-10)
+ruff==0.15.12 \
+    --hash=sha256:83b2f4f2f3b1026b5fb449b467d9264bf22067b600f7b6f41fc5958909f449d0

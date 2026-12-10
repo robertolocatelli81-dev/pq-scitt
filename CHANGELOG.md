@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 (2026-12-10): time-stamp of an export (RFC 3161 token, RFC 9921 CTT)
+
+- New: `pq-scitt timestamp request` writes the request for a time-stamping authority (TSA), `pq-scitt timestamp attach`
+  checks its reply and writes a new folder with the token on the receipt of leaf 0. The package contacts no TSA.
+  Rules and limits: `docs/TIMESTAMP.md`; code: `pq_scitt.scitt.timestamp`.
+- New: `pq-scitt verify … --tsa-ca PEM` requires the token and checks it; the output names the time at which the
+  signatures already existed. `pq-scitt export … --estendi` takes `--tsa-ca` when the previous export carries a token.
+  Reasons added: `marca_assente`, `marca_fuori_forma`, `marca_impronta`, `marca_non_valida`, `iat_dopo_marca`.
+- New: `--revocata KID@YYYY-MM-DDTHH:MM:SSZ`, the second from which a key is revoked: its signatures pass only with a
+  token whose time is before it. `--revocata KID` refuses all of them, as before.
+- Without `--tsa-ca` an export that carries a token is refused (`header_non_protetto_fuori_profilo`), as 0.2.1 does. An
+  export without a token has the same verdicts as in 0.2.1.
+- CI: macOS on Intel (15 and 26) and the newest macOS on Arm added. On Intel `cryptography` has no wheel since 49.0.0
+  and is built from source, in the CI too (README, "Install"); the minimum stays 50.0.1 everywhere.
+- `ruff check` runs in CI (rules F, E, W); the 18 findings it had are closed, with no change of behaviour.
+
+
 ## 0.2.1 (2026-12-08): the vendored common core is omega-nucleo-comune 0.2.0; the anchor files are read in pieces
 
 - `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.2.0 (commit 1e6446b, `nucleo_sync.py check`: OK); it was 0.1.0.

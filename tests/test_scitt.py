@@ -1496,7 +1496,8 @@ class TestRevisioneA2(unittest.TestCase):
                            iss_issuer="i", iss_ts="t", payload="riservato")
             self.assertIn("4096", str(c.exception))
             # positive control: issuer on AWS, local TS and policy, confidential payload: passes
-            loc = lambda: sx.firmatario_mldsa65(mldsa.MLDSA65PrivateKey.generate())
+            def loc():
+                return sx.firmatario_mldsa65(mldsa.MLDSA65PrivateKey.generate())
             es = sx.esporta(_righe_ops(2), nome="r", formato="ops", issuer=F["i"], ts=loc(), politica=loc(),
                             iss_issuer="i", iss_ts="t", payload="riservato")
             self.assertEqual(es["tree_size"], 3)
@@ -1817,16 +1818,16 @@ class TestRotazioneChiavi(unittest.TestCase):
     def test_chiave_nel_tempo_rami(self):
         k = b"\x01" * 16
         val = {k.hex(): (10, 20)}
-        self.assertIsNone(sv._chiave_nel_tempo(1, k, None, {}, set(), "x"))
-        self.assertEqual(sv._chiave_nel_tempo(1, k, 15, {}, set(), "x").motivo, "cwt_fuori_profilo")
-        self.assertIn("/1", sv._chiave_nel_tempo(1, k, 15, {}, set(), "x").dettaglio)
-        self.assertEqual(sv._chiave_nel_tempo(1, k, None, {}, {k.hex()}, "x").motivo, "chiave_revocata")
-        self.assertEqual(sv._chiave_nel_tempo(2, k, None, val, set(), "x").motivo, "cwt_fuori_profilo")
-        self.assertEqual(sv._chiave_nel_tempo(2, k, 15, val, {k.hex()}, "x").motivo, "chiave_revocata")
+        self.assertIsNone(sv._chiave_nel_tempo(1, k, None, {}, {}, "x", None))
+        self.assertEqual(sv._chiave_nel_tempo(1, k, 15, {}, {}, "x", None).motivo, "cwt_fuori_profilo")
+        self.assertIn("/1", sv._chiave_nel_tempo(1, k, 15, {}, {}, "x", None).dettaglio)
+        self.assertEqual(sv._chiave_nel_tempo(1, k, None, {}, {k.hex(): None}, "x", None).motivo, "chiave_revocata")
+        self.assertEqual(sv._chiave_nel_tempo(2, k, None, val, {}, "x", None).motivo, "cwt_fuori_profilo")
+        self.assertEqual(sv._chiave_nel_tempo(2, k, 15, val, {k.hex(): None}, "x", None).motivo, "chiave_revocata")
         for iat, motivo in ((9, "chiave_fuori_validita"), (21, "chiave_fuori_validita")):
-            self.assertEqual(sv._chiave_nel_tempo(2, k, iat, val, set(), "x").motivo, motivo)
+            self.assertEqual(sv._chiave_nel_tempo(2, k, iat, val, {}, "x", None).motivo, motivo)
         for iat in (10, 15, 20):
-            self.assertIsNone(sv._chiave_nel_tempo(2, k, iat, val, set(), "x"))
+            self.assertIsNone(sv._chiave_nel_tempo(2, k, iat, val, {}, "x", None))
 
 
 class TestSalePerRiga(unittest.TestCase):
@@ -2463,7 +2464,9 @@ def _riforgia(b, doc, firm_righe=None):
     """review SCITT2: redoes the export /2 of b with the policy document doc (REALLY signed by b.P) and the lines
     signed by firm_righe; real TS receipts. So the refusal comes from the rule under test, not from the signatures."""
     f = firm_righe or b.ISS
-    cwt = lambda iss: {1: iss, 2: b.es["sub"], 6: ADESSO}
+
+    def cwt(iss):
+        return {1: iss, 2: b.es["sub"], 6: ADESSO}
     st = [sx._sign1(b.P, {1: b.alg, 3: sx.CTY_POLITICA, 4: b.P.kid, 15: cwt("omega.ts")}, sx.json_canonico(doc), True, {})]
     for s in b.es["statements"][1:]:
         st.append(sx._sign1(f, {1: b.alg, 3: sx.CTY_RIGA_OPS, 4: f.kid, 15: cwt("omega.issuer")},

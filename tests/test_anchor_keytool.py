@@ -293,7 +293,8 @@ class TestReview20261206(_Base):
                   for _ in range(4)]
             rcs = sorted(p.wait() for p in ps)
             for p in ps:
-                p.stdout.close(); p.stderr.close()
+                p.stdout.close()
+                p.stderr.close()
             self.assertEqual(rcs, [0, 2, 2, 2], round_)
             self.assertEqual(keytool.load_key(keys).pub_bytes().hex(), keytool.load_pub(keys), round_)
             self.assertEqual([x for x in os.listdir(keys) if x.endswith(".tmp")], [])

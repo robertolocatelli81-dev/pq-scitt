@@ -32,7 +32,6 @@ for _p in (_ROOT, os.path.join(_ROOT, "core")):
 
 from pq_scitt.ledger.verify import (  # noqa: E402
     GENESIS_PREV,
-    SUPPORTED_ALGOS,
     canonical_payload,
     detect_algo,
     hash_with,

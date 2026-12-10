@@ -32,6 +32,7 @@ To VERIFY, `pq_scitt/ed25519_order.py` is also needed
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -66,6 +67,7 @@ LUNGHEZZA_FIRMA = {ALG_ED25519: 64, ALG_EDDSA: 64, ALG_MLDSA65: 3309}
 LUNGHEZZA_CHIAVE = {ALG_ED25519: 32, ALG_EDDSA: 32, ALG_MLDSA65: 1952}
 
 H_ALG, H_CTY, H_KID, H_CWT, H_RECEIPTS, H_VDS, H_VDP = 1, 3, 4, 15, 394, 395, 396
+H_CTT = 270   # 3161-ctt (RFC 9921): an RFC 3161 token over the signature; docs/TIMESTAMP.md
 CWT_ISS, CWT_SUB = 1, 2
 CWT_IAT = 6   # amendment 9a: only in profile /2
 VDS_RFC9162_SHA256 = 1
@@ -604,10 +606,11 @@ def _foglia_da_file(dati: bytes) -> bytes:
 
 def estendi(cartella_precedente: str, righe: Sequence[dict], *, nome: str, formato: str, payload: str,
             issuer: Firmatario, ts: Firmatario, politica: Firmatario, iss_issuer: str, iss_ts: str,
-            sali_precedenti: Optional[Sequence[bytes]] = None, adesso: Optional[int] = None) -> dict:
+            sali_precedenti: Optional[Sequence[bytes]] = None, adesso: Optional[int] = None, radici_tsa=None) -> dict:
     """Amendment 11b: export that EXTENDS the one in cartella_precedente (same policy, same leading leaves) with
     the new lines appended; adds 'consistenza' = PROOF(m, D_n) of RFC 9162 §2.1.4.1. Different old line =
-    ExportError "rewrites the past"."""
+    ExportError "rewrites the past". radici_tsa: needed when the previous export carries a time-stamp token, which is
+    verified and not copied: the new receipts are new signatures."""
     try:
         from pq_scitt.scitt import verify as sv
     except ImportError:
@@ -616,7 +619,8 @@ def estendi(cartella_precedente: str, righe: Sequence[dict], *, nome: str, forma
     if type(nome) is not str:   # form of nome, formato and payload: they must be EQUAL to those of the policy, below
         raise ExportError("ledger name: string")
     ev = sv.verifica_cartella(cartella_precedente, alg_statement=issuer.alg, alg_receipt=ts.alg,
-                              chiave_ts=(ts.alg, ts.pub), chiave_politica=(politica.alg, politica.pub))
+                              chiave_ts=(ts.alg, ts.pub), chiave_politica=(politica.alg, politica.pub),
+                              radici_tsa=radici_tsa)
     if not ev.ok:
         raise ExportError("previous export not valid: %s %s" % (ev.motivo, ev.dettaglio))
     m = ev.campi["tree_size"]
@@ -714,19 +718,20 @@ def scrivi_cartella(esito: dict, cartella: str) -> None:
 
 def _intervallo(testo: str):
     """«YYYY-MM-DDTHH:MM:SSZ/YYYY-MM-DDTHH:MM:SSZ» → (dal, fino) in UTC seconds; anything else = ExportError."""
-    from datetime import datetime, timezone
     parti = testo.split("/")
     if len(parti) != 2:
         raise ExportError("validity: FROM/UNTIL")
-    out = []
-    for x in parti:
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", x):
-            raise ExportError("validity: YYYY-MM-DDTHH:MM:SSZ")
-        try:
-            out.append(int(datetime.strptime(x, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()))
-        except ValueError:
-            raise ExportError("validity: nonexistent date") from None
-    return out[0], out[1]
+    return _istante(parti[0]), _istante(parti[1])
+
+
+def _istante(x: str) -> int:
+    from datetime import datetime, timezone
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", x):
+        raise ExportError("validity: YYYY-MM-DDTHH:MM:SSZ")
+    try:
+        return int(datetime.strptime(x, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+    except ValueError:
+        raise ExportError("validity: nonexistent date") from None
 
 
 def _crea_uscita(cartella: str) -> None:
@@ -814,12 +819,18 @@ def _main_estendi(p, a) -> int:
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         from pq_scitt import strict_json
+    from pq_scitt.scitt import verify as sv
+    try:
+        radici = None if a.tsa_ca is None else sv.leggi_radici(a.tsa_ca)
+    except ValueError as e:
+        stampa("REFUSED %s" % e)
+        return 2
     try:
         issuer, ts, politica = (carica_firmatario(u, a.alg) for u in uri)
         vecchi = leggi_sali(a.sali_precedenti) if a.sali_precedenti is not None else None
         righe = strict_json.load_jsonl(a.registro)
         esito = estendi(a.estendi, righe, nome=a.nome, formato=a.formato, payload=a.payload, issuer=issuer, ts=ts,
-                        politica=politica, iss_issuer=a.iss, iss_ts=a.iss_ts, sali_precedenti=vecchi)
+                        politica=politica, iss_issuer=a.iss, iss_ts=a.iss_ts, sali_precedenti=vecchi, radici_tsa=radici)
         if (esito["sali"] is None) != (a.sali is None):
             raise ExportError("--sali is needed if and only if the export has commitments (/2 riservato)")
         _crea_uscita(a.uscita)
@@ -839,18 +850,19 @@ def _main_estendi(p, a) -> int:
     return 0
 
 
+class _UnaVolta(argparse.Action):   # review A2: repeated --payload/--chiave-* = error (before, the last one won)
+    def __call__(self, parser, ns, valore, opzione=None):
+        if getattr(ns, self.dest) is not None:
+            parser.error("%s repeated" % opzione)
+        setattr(ns, self.dest, valore)
+
+
 def _main(argv=None) -> int:
-    import argparse
     try:
         from pq_scitt import strict_json
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         from pq_scitt import strict_json
-    class _UnaVolta(argparse.Action):   # review A2: repeated --payload/--chiave-* = error (before, the last one won)
-        def __call__(self, parser, ns, valore, opzione=None):
-            if getattr(ns, self.dest) is not None:
-                parser.error("%s repeated" % opzione)
-            setattr(ns, self.dest, valore)
     p = argparse.ArgumentParser(prog="pq-scitt export",
                                 description="Exports a hash-chained JSONL ledger as SCITT Transparent Statements. "
                                 "The ledger is only read. Keys: three URIs (file:/pkcs11:/awskms:/awskms-http:/"
@@ -880,7 +892,11 @@ def _main(argv=None) -> int:
                    help="extends the export in CARTELLA with the new lines and writes consistenza.json (amendment 11)")
     p.add_argument("--sali-precedenti", action=_UnaVolta,
                    help="with --estendi, /2 riservato: salts of the previous export")
+    p.add_argument("--tsa-ca", action=_UnaVolta, metavar="PEM",   # classe-ok: C19 leggi_radici reads it first (exit 2)
+                   help="with --estendi: trust anchors of the TSA, when the previous export carries a time-stamp token")
     a = p.parse_args(argv)
+    if a.tsa_ca is not None and a.estendi is None:
+        p.error("--tsa-ca only with --estendi")
     if a.estendi is not None:
         if (a.versione is not None or a.revocata or a.effimere
                 or any(getattr(a, "validita_" + r) for r in RUOLI)):

@@ -13,6 +13,7 @@ There is no bug bounty.
 
 Supported versions: the latest release (see `CHANGELOG.md`) and the latest commit of the default branch.
 
-Platforms the CI tests (run 45369158453, 24 November 2026, all green): Linux (`ubuntu-24.04`) with Python 3.10 to
-3.14, macOS (`macos-15`, arm64) and Windows (`windows-2025`) with Python 3.13, each with and without `slh-dsa`, with
-real SoftHSM2 and OpenBao backends. Other systems are not tested.
+Platforms the CI tests on every push (`.github/workflows/ci.yml`): Linux (`ubuntu-24.04`), macOS on Arm (`macos-15`) and
+Windows (`windows-2025`) with Python 3.10 to 3.14, each with and without `slh-dsa`; macOS on Intel (`macos-15-intel`,
+`macos-26-intel`) and the newest macOS on Arm (`macos-latest`) with Python 3.10 and 3.14; all with real SoftHSM2 and
+OpenBao backends. Other systems are not tested.

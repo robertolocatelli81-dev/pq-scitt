@@ -21,6 +21,9 @@ Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA
   proofs in the receipts (RFC 9942), and verify an export with a closed verifier. Algorithms: Ed25519 (-19, RFC 9864),
   EdDSA (-8, interop mode; marked Deprecated in the IANA COSE Algorithms registry by RFC 9864), ML-DSA-65 (-49, RFC 9964). Profile 2 adds a signed issue time, key validity windows,
   revoked key ids, per-entry salted commitments and RFC 9162 consistency proofs between two exports.
+- `pq_scitt.scitt.timestamp` (`pq-scitt timestamp request | attach`, since 0.3.0): an RFC 3161 time-stamp token on an
+  export (RFC 9921, "COSE, then timestamp"), so that the time of the signatures rests on a third party and not only on
+  the signer. The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
 - `pq_scitt.ed25519_keys`, `pq_scitt.ed25519_order`: refuse Ed25519 public keys and signature R values of small
   order, keys outside the prime-order subgroup and non-canonical encodings (RFC 8032 §5.1.3), before the signature
   equation is checked.
@@ -50,7 +53,8 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
 ## Status
 
 - **Releases**: 0.1.0, a GitHub release (12 November 2026: wheel, sdist, SHA256SUMS), not on PyPI, extracted on
-  2026-11-08 from a larger private code base by the same author; 0.1.1 and 0.1.2 fix the defects listed in `CHANGELOG.md`.
+  2026-11-08 from a larger private code base by the same author; 0.1.1 and 0.1.2 fix the defects listed in `CHANGELOG.md`;
+  0.3.0 adds the time-stamp of an export.
 - **One maintainer** (Roberto Locatelli). No independent review outside the author's own process yet.
 - **Tests** of version 0.1.0, measured on 2026-11-08 on Linux x86-64 in clean virtual environments, against the **installed wheel**
   (dependencies from `requirements/ci.txt`): Python 3.10.22, 3.11.2, 3.12.15, 3.13.15 and 3.14.8, each 243 unittest
@@ -96,7 +100,17 @@ pip install --require-hashes -r requirements/ci.txt   # pinned, hash-checked dep
 pip install --no-deps .
 ```
 
-`pip install .` alone also works and resolves `cryptography>=50.0.1` (the only required dependency).
+`pip install .` alone also works and resolves `cryptography>=50.0.1` (the only required dependency). On macOS on Intel
+`cryptography` has no wheel since 49.0.0, so pip builds it from source, with Rust 1.83 or newer and
+OpenSSL, which must be 3.5 or newer for ML-DSA:
+
+```sh
+brew install rust openssl@3
+export OPENSSL_DIR="$(brew --prefix openssl@3)"
+```
+
+The minimum is not lowered there: 48.0.1, the last version with a wheel for it, has three published advisories
+(CVE-2026-69247, CVE-2026-69248, CVE-2026-69249, read on PyPI on 2026-12-10).
 SLH-DSA anchors need the optional `slh-dsa` package (`pip install '.[slh]'`, LGPL-3.0-or-later) or `liboqs-python`.
 Key files and the salts file of profile 2 `riservato` must be private to the running user: on POSIX owned by the user
 with no group or other permission bits; on Windows owned by the user (or by the token's default owner, Administrators
@@ -130,6 +144,24 @@ policy public keys from `export/manifest.json` (field `chiavi_pubbliche_da_confr
 In this example the public keys are read from the export itself, which proves nothing about who signed it. In real use
 the verifier must get the transparency-service and policy keys **out of band** (the manifest field name says so).
 
+## A time from a third party
+
+```sh
+pq-scitt timestamp request export request.tsq
+curl -H 'Content-Type: application/timestamp-query' --data-binary @request.tsq -o reply.tsr "$TSA_URL"
+pq-scitt timestamp attach export reply.tsr stamped --tsa-ca tsa-root.pem --alg -19 --ts-pub "$TS" --politica-pub "$POL"
+pq-scitt verify stamped --tsa-ca tsa-root.pem --alg -19 --ts-pub "$TS" --politica-pub "$POL"
+```
+
+The second command is the only one that uses the network, and the TSA receives only a hash. The last one names the
+time: `…, signatures existed at 2026-…Z (accuracy …; TSA …)`. Measured on 2026-12-10 with an export of
+`examples/ledger.jsonl`: the replies of the public TSAs of DigiCert, Sectigo and GlobalSign pass here and with
+`openssl ts -verify` (OpenSSL 3.0.22). The test suite compares the two verifiers on tokens made on the spot, good and
+altered, with no network.
+
+With a token, a key revoked today does not void what it signed before: `--revocata KID@2026-12-01T00:00:00Z` accepts an
+export stamped before that second and refuses one stamped later, whatever time its signer wrote in it.
+
 ## What it does not do
 
 - It is not a transparency log service: no server, no API for third-party submissions, no witnesses, no gossip. The
@@ -142,10 +174,12 @@ the verifier must get the transparency-service and policy keys **out of band** (
   with different new rows, two different roots, both OK); only comparing the two extensions with each other shows the
   fork.
 - The issue time `iat` of profile 2 is stated by the signer: whoever holds a key can date a signature anywhere inside
-  that key's validity window (measured: an export dated 200 days back inside a 360-day window verifies).
+  that key's validity window (measured: an export dated 200 days back inside a 360-day window verifies). A time-stamp
+  token (0.3.0) proves that the signatures existed at its time, not when they were made, and its own signature is RSA or
+  ECDSA, not post-quantum.
 - Revoked key ids written in a policy cover only the export that carries that policy, and the exporter refuses to sign
   with a key its own policy revokes. For exports already handed out, a revocation works only when the verifier is given
-  the key id: `pq-scitt verify … --revocata KID` (then `chiave_revocata`).
+  the key id: `pq-scitt verify … --revocata KID[@TIME]` (then `chiave_revocata`).
 - Payload `riservato`: in profile 2 each row becomes a commitment SHA-256(domain ‖ 32-byte salt ‖ row) and the salts
   stay with the exporter, outside the export. The confidentiality rests entirely on the salts staying secret: with the
   salt, a guessed row is confirmed. The number of rows and the `iat` values stay visible. In profile 1, `riservato`
@@ -179,7 +213,7 @@ pip install --require-hashes -r requirements/ci.txt && pip install --no-deps .
 cd tests
 python -m unittest test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http \
     test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field \
-    test_anchor_keytool test_check_tree_newline
+    test_anchor_keytool test_check_tree_newline test_timestamp
 python test_verify_ledger.py
 cd .. && python check_tree.py   # the repository holds only the files listed in FILE_LIST.tsv
 python check_tree.py --update    # after changing or adding files: rewrites FILE_LIST.tsv, then runs the checks

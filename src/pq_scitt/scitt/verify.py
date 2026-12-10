@@ -20,6 +20,9 @@ revoked kids in the policy (plus a list given from outside): `chiave_revocata`, 
 `riservato` /2 = {idx, impegno}: without salts the shape and idx are checked; with lines and salts every commitment and
 the chain.
 
+0.3.0, docs/TIMESTAMP.md: with the trust anchors of a TSA the receipt of leaf 0 must carry an RFC 3161 token over its
+signature (RFC 9921, 3161-ctt); without them a token is refused, never ignored.
+
 Dependency: `pq_scitt/ed25519_order.py` through pq_scitt/ed25519_keys.py; without it, the import fails.
 """
 from __future__ import annotations
@@ -29,6 +32,7 @@ import os
 import stat
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional, Tuple
 
 from cryptography.exceptions import InvalidSignature
@@ -38,11 +42,13 @@ try:
     from pq_scitt.scitt import cbor as cbor
     from pq_scitt import ed25519_keys, strict_json
     from pq_scitt.scitt import export as sx
+    from pq_scitt.scitt import timestamp
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from pq_scitt.scitt import cbor as cbor
     from pq_scitt import ed25519_keys, strict_json
     from pq_scitt.scitt import export as sx
+    from pq_scitt.scitt import timestamp
 
 MOTIVI = cbor.MOTIVI + (
     "non_cose_sign1", "forma_cose", "alg_atteso_mancante", "alg_non_atteso", "kid_ignoto", "kid_altro_alg",
@@ -54,6 +60,7 @@ MOTIVI = cbor.MOTIVI + (
     "payload_non_json", "catena_riga_non_valida", "politica_fuori_profilo", "tree_size_non_firmato",
     "chiave_revocata", "chiave_fuori_validita", "revocate_fuori_forma", "impegno_non_valido",
     "politica_diversa", "consistenza_fuori_forma", "testa_non_firmata", "tree_size_non_cresce", "consistenza_non_valida",
+    "marca_assente", "marca_fuori_forma", "marca_impronta", "marca_non_valida", "iat_dopo_marca",
 )
 
 PROT_STATEMENT = frozenset({sx.H_ALG, sx.H_CTY, sx.H_KID, sx.H_CWT})
@@ -175,7 +182,7 @@ def radice_da_prova(foglia: bytes, indice: int, tree_size: int, percorso) -> byt
 
 
 def _verifica(dati, alg_statement, alg_receipt, chiavi_issuer, chiavi_ts, radice_attesa, tree_size_atteso,
-              controllo_dominio) -> Dict:
+              controllo_dominio, radici_tsa=None) -> Dict:
     prot_b, prot, nonprot, payload, firma = _sign1(dati, "statement")
     if set(prot) != PROT_STATEMENT:
         raise _Rifiuto("header_protetto_fuori_profilo", "statement")
@@ -202,8 +209,13 @@ def _verifica(dati, alg_statement, alg_receipt, chiavi_issuer, chiavi_ts, radice
     if not _int(r_prot[sx.H_VDS]) or r_prot[sx.H_VDS] != sx.VDS_RFC9162_SHA256:
         raise _Rifiuto("vds_non_ammesso")
     r_iss, r_sub, r_iat = _cwt(r_prot, "receipt")
-    if set(r_nonprot) != {sx.H_VDP}:
+    if set(r_nonprot) not in ({sx.H_VDP}, {sx.H_VDP, sx.H_CTT}):
         raise _Rifiuto("header_non_protetto_fuori_profilo", "receipt")
+    if sx.H_CTT in r_nonprot and radici_tsa is None:
+        raise _Rifiuto("header_non_protetto_fuori_profilo",
+                       "receipt: a time-stamp token (3161-ctt) not asked for here: only leaf 0, with the TSA trust anchors")
+    if sx.H_CTT not in r_nonprot and radici_tsa is not None:
+        raise _Rifiuto("marca_assente", "receipt")
     vdp = r_nonprot[sx.H_VDP]
     if not isinstance(vdp, dict) or set(vdp) != {sx.VDP_INCLUSIONE}:
         raise _Rifiuto("vdp_fuori_profilo")
@@ -242,6 +254,13 @@ def _verifica(dati, alg_statement, alg_receipt, chiavi_issuer, chiavi_ts, radice
     s_alg, s_pub = _alg_e_chiave(prot, alg_statement, chiavi_issuer, "statement")
     _verifica_firma(s_alg, s_pub, firma, sx.sig_structure(prot_b, payload), "firma_statement_non_valida", "statement")
 
+    marca = None
+    if radici_tsa is not None:
+        try:
+            marca = timestamp.verifica_token(r_nonprot[sx.H_CTT], r_firma, radici_tsa)
+        except timestamp.MarcaError as e:
+            raise _Rifiuto(e.motivo, e.dettaglio) from None
+
     # ledger domain check on the payload (strict JSON + chain of the line).
     dati_payload = None
     if controllo_dominio:
@@ -270,7 +289,7 @@ def _verifica(dati, alg_statement, alg_receipt, chiavi_issuer, chiavi_ts, radice
             if not ok:
                 raise _Rifiuto("catena_riga_non_valida")
     return {"iss": iss, "kid": prot[sx.H_KID], "sub": sub, "cty": cty, "ts_iss": r_iss, "tree_size": tree_size, "indice": indice,
-            "iat": iat, "ts_iat": r_iat, "ts_kid": r_prot[sx.H_KID],
+            "iat": iat, "ts_iat": r_iat, "ts_kid": r_prot[sx.H_KID], "marca": marca, "ts_firma": r_firma,
             "radice": radice.hex(), "foglia_sha256": hashlib.sha256(foglia).hexdigest(), "payload": dati_payload}
 
 
@@ -278,11 +297,12 @@ def verifica_transparent_statement(dati, *, alg_statement: int, alg_receipt: int
                                    chiavi_issuer: Dict[bytes, Tuple[int, bytes]],
                                    chiavi_ts: Dict[bytes, Tuple[int, bytes]],
                                    radice_attesa: Optional[bytes] = None, tree_size_atteso: Optional[int] = None,
-                                   controllo_dominio: bool = True) -> Esito:
-    """Esito(ok, motivo). alg_statement and alg_receipt are required: None = rejection alg_atteso_mancante."""
+                                   controllo_dominio: bool = True, radici_tsa=None) -> Esito:
+    """Esito(ok, motivo). alg_statement and alg_receipt are required: None = rejection alg_atteso_mancante.
+    radici_tsa (timestamp.carica_radici): the receipt must carry a token of a TSA under them (campi["marca"])."""
     try:
         campi = _verifica(dati, alg_statement, alg_receipt, chiavi_issuer or {}, chiavi_ts or {}, radice_attesa,
-                          tree_size_atteso, controllo_dominio)
+                          tree_size_atteso, controllo_dominio, radici_tsa)
     except _Rifiuto as r:
         return Esito(False, r.motivo, r.dettaglio)
     except RecursionError:
@@ -338,37 +358,53 @@ def _politica_v2(p: dict, alg_statement: int, chiave_ts, chiave_politica):
     return validita, set(p["revocate"])
 
 
-def _chiave_nel_tempo(versione: int, kid: bytes, iat, validita: dict, revocate: set, cosa: str) -> Optional[Esito]:
-    """Amendment 9c. Version 1: no iat. Version 2: iat present, kid not revoked, iat within the validity."""
+_MAI = object()
+
+
+def _chiave_nel_tempo(versione: int, kid: bytes, iat, validita: dict, revocate: dict, cosa: str,
+                      entro: Optional[int]) -> Optional[Esito]:
+    """Amendment 9c. Version 1: no iat. Version 2: iat present, kid not revoked, iat within the validity.
+    revocate: {kid: None, always, or the second from which}; entro: the signatures existed by then (timestamp, rules
+    7 and 8), None = not known."""
+    dal = revocate.get(kid.hex(), _MAI)
+    revocata = dal is not _MAI and (dal is None or entro is None or entro >= dal)
     if versione == 1:
-        if kid.hex() in revocate:
+        if revocata:
             return Esito(False, "chiave_revocata", cosa)
         return None if iat is None else Esito(False, "cwt_fuori_profilo", cosa + " iat in profile /1")
     if iat is None:
         return Esito(False, "cwt_fuori_profilo", cosa + " iat missing in profile /2")
-    if kid.hex() in revocate:
+    if revocata:
         return Esito(False, "chiave_revocata", cosa)
     dal, fino = validita[kid.hex()]
     if not dal <= iat <= fino:
         return Esito(False, "chiave_fuori_validita", cosa)
+    if entro is not None and iat > entro:
+        return Esito(False, "iat_dopo_marca", cosa)
+    if entro is not None and entro > fino:
+        return Esito(False, "chiave_fuori_validita", cosa + ": stamped after the end of the validity")
     return None
 
 
-def _tempo_di(e: Esito, versione, validita, revocate, cosa: str) -> Optional[Esito]:
+def _tempo_di(e: Esito, versione, validita, revocate, cosa: str, entro: Optional[int]) -> Optional[Esito]:
     """The signature of the statement and that of its receipt."""
-    return (_chiave_nel_tempo(versione, e.campi["kid"], e.campi["iat"], validita, revocate, cosa + " statement")
-            or _chiave_nel_tempo(versione, e.campi["ts_kid"], e.campi["ts_iat"], validita, revocate, cosa + " receipt"))
+    return (_chiave_nel_tempo(versione, e.campi["kid"], e.campi["iat"], validita, revocate, cosa + " statement", entro)
+            or _chiave_nel_tempo(versione, e.campi["ts_kid"], e.campi["ts_iat"], validita, revocate, cosa + " receipt",
+                                 entro))
 
 
 def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, chiave_ts: Tuple[int, bytes],
-                      chiave_politica: Tuple[int, bytes], revocate_esterne=(), righe=None, sali=None) -> Esito:
+                      chiave_politica: Tuple[int, bytes], revocate_esterne=(), righe=None, sali=None,
+                      radici_tsa=None) -> Esito:
     """A whole export: leaf 0 = policy signed by the trusted policy key; the anchors of the policy become the
     Issuer keys; all leaves 0..n-1 present once, same root and same tree_size (a single tree).
     The TS and policy keys come from OUTSIDE (fixed by the verifier), not from the manifest.
-    revocate_esterne: revoked hex kids given from outside (revocation channel, amendment 9c/9e). righe + sali: /2
-    riservato export, verification of the commitments and of the chain (amendment 10d)."""
-    if (not isinstance(revocate_esterne, (list, tuple, set, frozenset))
-            or not all(type(k) is str and sx.RE_KID.fullmatch(k) for k in revocate_esterne)):
+    revocate_esterne: revoked hex kids given from outside (revocation channel, amendment 9c/9e), or a map kid → second
+    from which it is revoked (None = always). righe + sali: /2 riservato export, verification of the commitments and of
+    the chain (amendment 10d). radici_tsa: the trust anchors of a TSA; leaf 0 must be stamped (docs/TIMESTAMP.md)."""
+    if (not isinstance(revocate_esterne, (list, tuple, set, frozenset, dict))
+            or not all(type(k) is str and sx.RE_KID.fullmatch(k) for k in revocate_esterne)
+            or isinstance(revocate_esterne, dict) and not all(t is None or _int(t) for t in revocate_esterne.values())):
         return Esito(False, "revocate_fuori_forma")
     if (righe is None) != (sali is None):
         return Esito(False, "impegno_non_valido", "both the lines and the salts are needed")
@@ -384,7 +420,7 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
     if isinstance(dati0, Esito):
         return dati0
     e0 = verifica_transparent_statement(dati0, alg_statement=chiave_politica[0], alg_receipt=alg_receipt,
-                                        chiavi_issuer=pol, chiavi_ts=ts)
+                                        chiavi_issuer=pol, chiavi_ts=ts, radici_tsa=radici_tsa)
     if not e0.ok:
         return e0
     if e0.campi["cty"] != sx.CTY_POLITICA or e0.campi["indice"] != 0:
@@ -424,8 +460,11 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
             raise ValueError
     except (KeyError, TypeError, ValueError):
         return Esito(False, "politica_fuori_profilo", "content")
-    revocate |= set(revocate_esterne)
-    tempo = _tempo_di(e0, versione, validita, revocate, nomi[0])
+    esterne = revocate_esterne if isinstance(revocate_esterne, dict) else dict.fromkeys(revocate_esterne)
+    revocate = {**esterne, **dict.fromkeys(revocate)}        # the policy's have no time: always
+    marca = e0.campi["marca"]
+    entro = None if marca is None else marca.entro
+    tempo = _tempo_di(e0, versione, validita, revocate, nomi[0], entro)
     if tempo:
         return tempo
     n, radice = e0.campi["tree_size"], bytes.fromhex(e0.campi["radice"])
@@ -446,7 +485,7 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
             return Esito(False, "politica_fuori_profilo", nome)
         if e.campi["cty"] != cty_politica[0] or e.campi["iss"] != iss_di[e.campi["kid"]]:
             return Esito(False, "politica_fuori_profilo", nome + " cty or iss differ from the policy")
-        tempo = _tempo_di(e, versione, validita, revocate, nome)
+        tempo = _tempo_di(e, versione, validita, revocate, nome, entro)
         if tempo:
             return tempo
         visti.add(e.campi["indice"])
@@ -480,7 +519,8 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
         motivo = sx.verifica_catena(righe, p["formato"])
         if motivo:
             return Esito(False, "catena_riga_non_valida", motivo)
-    return Esito(True, campi={"tree_size": n, "radice": radice.hex(), "sub": e0.campi["sub"], "profilo": p["profilo"]})
+    return Esito(True, campi={"tree_size": n, "radice": radice.hex(), "sub": e0.campi["sub"], "profilo": p["profilo"],
+                              "marca": marca})
 
 
 def consistenza_regge(m: int, n: int, radice_m: bytes, radice_n: bytes, percorso) -> bool:
@@ -518,13 +558,17 @@ def _testa_valida(t) -> bool:
 
 
 def verifica_consistenza(vecchia: str, nuova: str, *, alg_statement: int, alg_receipt: int,
-                         chiave_ts: Tuple[int, bytes], chiave_politica: Tuple[int, bytes], revocate_esterne=()) -> Esito:
-    """Amendment 11d: the export in `nuova` extends the one in `vecchia` (consistenza.json in `nuova`)."""
+                         chiave_ts: Tuple[int, bytes], chiave_politica: Tuple[int, bytes], revocate_esterne=(),
+                         radici_tsa=None) -> Esito:
+    """Amendment 11d: the export in `nuova` extends the one in `vecchia` (consistenza.json in `nuova`). With
+    radici_tsa `nuova` must be stamped; `vecchia` may be not stamped, and a token it carries is verified."""
     arg = dict(alg_statement=alg_statement, alg_receipt=alg_receipt, chiave_ts=chiave_ts,
                chiave_politica=chiave_politica, revocate_esterne=revocate_esterne)
     teste = []
     for nome, c in (("vecchia", vecchia), ("nuova", nuova)):
-        e = verifica_cartella(c, **arg)
+        e = verifica_cartella(c, radici_tsa=radici_tsa, **arg)
+        if nome == "vecchia" and e.motivo == "marca_assente":
+            e = verifica_cartella(c, **arg)
         if not e.ok:
             return Esito(False, e.motivo, nome + ": " + e.dettaglio)
         teste.append(e.campi)
@@ -560,7 +604,52 @@ def verifica_consistenza(vecchia: str, nuova: str, *, alg_statement: int, alg_re
     if not consistenza_regge(m, n, bytes.fromhex(vt["radice"]), bytes.fromhex(nt["radice"]),
                              [bytes.fromhex(h) for h in doc["percorso"]]):
         return Esito(False, "consistenza_non_valida")
-    return Esito(True, campi={"precedente": m, "attuale": n, "radice": nt["radice"], "sub": nt["sub"]})
+    return Esito(True, campi={"precedente": m, "attuale": n, "radice": nt["radice"], "sub": nt["sub"],
+                              "marca": nt["marca"]})
+
+
+def leggi_revocate(voci) -> dict:
+    """--revocata: KID or KID@YYYY-MM-DDTHH:MM:SSZ. The same kid twice: always beats a time, the earlier time wins."""
+    out = {}
+    for v in voci:
+        kid, chiocciola, quando = v.partition("@")
+        t = None
+        if chiocciola:
+            try:
+                t = sx._istante(quando)
+            except sx.ExportError:
+                raise ValueError("revocate_fuori_forma time: YYYY-MM-DDTHH:MM:SSZ") from None
+        out[kid] = None if t is None or (kid in out and out[kid] is None) else min(t, out.get(kid, t))
+    return out
+
+
+def leggi_radici(percorso: str):
+    """--tsa-ca: the PEM file of the trust anchors."""
+    dati = _leggi_file(os.path.dirname(percorso) or ".", os.path.basename(percorso))
+    if isinstance(dati, Esito):
+        raise ValueError("tsa_ca_non_leggibile " + dati.dettaglio)
+    try:
+        return timestamp.carica_radici(dati)
+    except timestamp.MarcaError as e:
+        raise ValueError("tsa_ca_non_leggibile " + e.dettaglio) from None
+
+
+def _decimale(x) -> str:
+    """A whole number of microseconds as seconds, exactly (no float: an accuracy can be any INTEGER)."""
+    s, u = divmod(int(x * 10 ** 6), 10 ** 6)
+    return ("%d.%06d" % (s, u)).rstrip("0").rstrip(".")
+
+
+def descrivi_marca(m) -> str:
+    if m is None:
+        return ""
+    try:      # T of rule 7 (genTime plus accuracy, rounded up); past the year 9999 there is no date to print
+        giorno = (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=m.entro)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except OverflowError:
+        giorno = "second %d of the epoch" % m.entro
+    return ", signatures existed at %s (%s; TSA %s)" % (
+        giorno, "accuracy not stated" if m.accuratezza is None else "accuracy %s s, included" % _decimale(m.accuratezza),
+        "".join(c if c.isprintable() else "?" for c in m.tsa))      # a name from a certificate: one line, no escapes
 
 
 def _main(argv=None) -> int:
@@ -573,8 +662,11 @@ def _main(argv=None) -> int:
     p.add_argument("--alg", type=int, required=True, choices=(sx.ALG_ED25519, sx.ALG_EDDSA, sx.ALG_MLDSA65))
     p.add_argument("--ts-pub", required=True)
     p.add_argument("--politica-pub", required=True)
-    p.add_argument("--revocata", action="append", default=[], metavar="KID",
-                   help="revoked kid given from outside (repeatable, amendment 9)")
+    p.add_argument("--revocata", action="append", default=[], metavar="KID[@TIME]",
+                   help="revoked kid given from outside (repeatable, amendment 9); @YYYY-MM-DDTHH:MM:SSZ: revoked from "
+                        "then on, and only a time-stamp before it proves a signature is older")
+    p.add_argument("--tsa-ca", action=sx._UnaVolta, metavar="PEM",   # classe-ok: C19 leggi_radici reads it first (exit 2)
+                   help="trust anchors of the TSA: the export must carry a time-stamp token under them")
     p.add_argument("--registro", help="profile /2 riservato: the JSONL ledger, with --sali")
     p.add_argument("--sali", help="profile /2 riservato: the salts file of the export, with --registro")
     p.add_argument("--consistenza", metavar="VECCHIA",
@@ -587,14 +679,22 @@ def _main(argv=None) -> int:
         return 2
     if (a.registro is None) != (a.sali is None):
         p.error("--registro and --sali go together")
+    try:
+        revocate = leggi_revocate(a.revocata)
+        radici = None if a.tsa_ca is None else leggi_radici(a.tsa_ca)
+    except ValueError as e:
+        sx.stampa("REFUSED " + str(e))
+        return 2
     if a.consistenza is not None:
         if a.registro is not None:
             p.error("--consistenza does not go with --registro/--sali")
         e = verifica_consistenza(a.consistenza, a.cartella, alg_statement=a.alg, alg_receipt=a.alg,
-                                 chiave_ts=(a.alg, ts), chiave_politica=(a.alg, pol), revocate_esterne=a.revocata)
+                                 chiave_ts=(a.alg, ts), chiave_politica=(a.alg, pol), revocate_esterne=revocate,
+                                 radici_tsa=radici)
         if e.ok:
-            sx.stampa("OK %s extends %s: %d -> %d leaves, root %s" % (a.cartella, a.consistenza, e.campi["precedente"],
-                                                                    e.campi["attuale"], e.campi["radice"]))
+            sx.stampa("OK %s extends %s: %d -> %d leaves, root %s%s" % (
+                a.cartella, a.consistenza, e.campi["precedente"], e.campi["attuale"], e.campi["radice"],
+                descrivi_marca(e.campi["marca"])))
             return 0
         sx.stampa("REFUSED %s %s" % (e.motivo, e.dettaglio))
         return 1
@@ -606,10 +706,12 @@ def _main(argv=None) -> int:
             sx.stampa("REFUSED impegno_non_valido %s" % (e if not isinstance(e, OSError) else sx._non_leggibile(e)))
             return 1
     e = verifica_cartella(a.cartella, alg_statement=a.alg, alg_receipt=a.alg, chiave_ts=(a.alg, ts),
-                          chiave_politica=(a.alg, pol), revocate_esterne=a.revocata, righe=righe, sali=sali)
+                          chiave_politica=(a.alg, pol), revocate_esterne=revocate, righe=righe, sali=sali,
+                          radici_tsa=radici)
     if e.ok:
-        sx.stampa("OK %d leaves, root %s, sub %s, %s%s" % (e.campi["tree_size"], e.campi["radice"], e.campi["sub"],
-              e.campi["profilo"], ", commitments and chain verified with the salts" if righe is not None else ""))
+        sx.stampa("OK %d leaves, root %s, sub %s, %s%s%s" % (e.campi["tree_size"], e.campi["radice"], e.campi["sub"],
+              e.campi["profilo"], ", commitments and chain verified with the salts" if righe is not None else "",
+              descrivi_marca(e.campi["marca"])))
         return 0
     sx.stampa("REFUSED %s %s" % (e.motivo, e.dettaglio))
     return 1
