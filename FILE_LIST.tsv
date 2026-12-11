@@ -69,4 +69,4 @@ src/pq_scitt/scitt/timestamp.py	09aedb3a9ce84f513e322dca1ca7bb02f3d103e66bc8d412
 tests/test_timestamp.py	9442b0276c78f4ce7152f61cc273ab40e762e3aade41d609c987f1d372e836a4	new	-
 tests/tsa_locale.py	04778e86df7d9c94c157670a957e7a11b8ad64c11f2005cf7d26079b4bfcb109	new	-
 requirements/lint.txt	a942c8d2743e274169f8992ba99d107c3916cc83c94d5dd06ca2c11b0b1a846d	new	-
-tests/test_scitt_cose.py	0417fc0be93417dafb5710826c1680ecf1e6ea80a9b28bda8f260f03d0f349ff	new	-
+tests/test_scitt_cose.py	e2280adebb892ab08453c9da75c456f61e8d320a219402a940d41598f9b3fc26	new	-

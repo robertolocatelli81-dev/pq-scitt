@@ -1,6 +1,5 @@
 """Interoperability: the exports of this package read by scitt-cose (action-state-group, Apache-2.0), an independent
 library. The statement is taken apart with cbor2, the keys come from manifest.json: no reader of this package is used."""
-import hashlib
 import json
 import os
 import subprocess
