@@ -37,8 +37,10 @@ KINDS = ("copy", "derived", "new", "managed")
 # closed list of the paths that may be "managed": the files of the updates declared in .github/dependabot.yml
 GESTITI = re.compile(r"requirements/[^/]+\.txt|\.github/workflows/[^/]+\.ya?ml")
 TERZE_PARTI = {"cryptography", "slhdsa", "oqs", "boto3", "botocore"}
-# modules absent from the repository, imported only inside a try that treats their absence as an error (failed, not skipped)
-ASSENTI_DICHIARATI = {("src/pq_scitt/ledger/standalone.py", "cryptovalid_tip")}
+# modules absent from the repository, imported only inside a try that treats their absence as an error (failed, not skipped;
+# the test of scitt-cose skips where it is not installed, and the CI fails on that skip)
+ASSENTI_DICHIARATI = {("src/pq_scitt/ledger/standalone.py", "cryptovalid_tip"), ("tests/test_scitt_cose.py", "cbor2"),
+                      ("tests/test_scitt_cose.py", "scitt_cose")}
 RADICE_PACCHETTO = "pq_scitt"
 SRC = "src/"
 REGOLE = [  # split in two pieces so that this file does not match itself

@@ -201,12 +201,12 @@ export stamped before that second and refuses one stamped later, whatever time i
   `pkcs11-tool`) and a Transit dev server: the OpenBao binary (MPL-2.0, API of Vault Transit; `PQ_BAO_BIN`, or `bao`
   on PATH), or else an image in podman or docker (`PQ_VAULT_IMAGE` can name a Vault image); where they are missing it
   skips, unless `PQ_REQUIRE_KMS` names them.
-- Interoperability, measured on 2026-11-08 outside this repository: an export of `examples/ledger.jsonl` with
-  `--alg -8 --effimere` was verified with the independent Python library `scitt-cose` 0.5.0 (action-state-group):
-  4/4 receipts (`verify_receipt`, same root as `manifest.json`) and 4/4 statement signatures
-  (`parse_signed_statement`); a wrong log key, a leaf with one byte appended and a receipt signature with one bit
-  flipped were refused (3/3). With `-19` (RFC 9864) that library reports `unsupported alg code point -19`, and its
-  verifier has no ML-DSA (`-49`, RFC 9964). No interoperability test is in this repository yet.
+- Interoperability: `tests/test_scitt_cose.py` reads the exports of `examples/ledger.jsonl` with the independent Python
+  library [`scitt-cose`](https://github.com/action-state-group/scitt-cose) 0.6.0 (action-state-group, Apache-2.0), for
+  Ed25519 (`-19`), EdDSA (`-8`) and ML-DSA-65 (`-49`), both payload modes and both profile versions: 48 of 48 statement
+  signatures and 48 of 48 receipts verified, each at its position under the root and size of `manifest.json`. A wrong key,
+  a leaf with one byte appended, a receipt with one bit flipped and a tree size off by one are refused. That library
+  checks COSE signatures and RFC 9162 inclusion, not the rules of this profile (policy, key validity, revocation).
 - Signed chain tips in `verify-ledger-standalone` need `cryptovalid_tip` from cryptovalid-opencore, which is not
   included: with `--tip` and `--trusted-pubkey` the verdict is FAIL (`tip_unreadable`); with `--tip` alone the tip is
   not checked (`tip_untrusted`) and the verdict is the bare chain's, as in the original verifier.
@@ -220,7 +220,7 @@ pip install --require-hashes -r requirements/ci.txt && pip install --no-deps .
 cd tests
 python -m unittest test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http \
     test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field \
-    test_anchor_keytool test_check_tree_newline test_timestamp
+    test_anchor_keytool test_check_tree_newline test_timestamp test_scitt_cose
 python test_verify_ledger.py
 cd .. && python check_tree.py   # the repository holds only the files listed in FILE_LIST.tsv
 python check_tree.py --update    # after changing or adding files: rewrites FILE_LIST.tsv, then runs the checks
