@@ -20,13 +20,17 @@ jobs:
         os: [ubuntu-24.04, macos-15, windows-2025]
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         slh: ["with", "without"]
-        include:   # macOS on Intel (x86-64, cryptography built from source) and the newest macOS on Arm
+        include:   # macOS on Intel (x86-64, cryptography built from source), the newest macOS on Arm, Linux and Windows on Arm
           - {os: macos-15-intel, python: "3.10", slh: "with"}
           - {os: macos-15-intel, python: "3.14", slh: "without"}
           - {os: macos-26-intel, python: "3.10", slh: "without"}
           - {os: macos-26-intel, python: "3.14", slh: "with"}
           - {os: macos-latest, python: "3.10", slh: "without"}
           - {os: macos-latest, python: "3.14", slh: "with"}
+          - {os: ubuntu-24.04-arm, python: "3.10", slh: "without"}
+          - {os: ubuntu-24.04-arm, python: "3.14", slh: "with"}
+          - {os: windows-11-arm, python: "3.11", slh: "without"}   # the oldest with a build for Windows on Arm
+          - {os: windows-11-arm, python: "3.14", slh: "with"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,16 +60,18 @@ jobs:
       # (PQ_REQUIRE_KMS=1: a missing service fails the job). Transit server: the official OpenBao 2.7.3 binary
       # (MPL-2.0; HashiCorp Vault is BUSL-1.1 since 1.15), run natively on the three systems, sha256 pinned from
       # its checksums.txt, whose GPG signature (key 66D1 5FDD 8728 7219 C8E1 5478 D200 CD70 2853 E6D0) was checked
-      # on 2026-11-24. HSM: SoftHSM2 + OpenSC pkcs11-tool; Ubuntu packages (pinned), Homebrew (not pinnable, version
+      # on 2026-11-24 (for the two Arm files on 2026-12-11). HSM: SoftHSM2 + OpenSC pkcs11-tool; Ubuntu packages (pinned), Homebrew (not pinnable, version
       # printed), Windows built from the SoftHSMv2 2.7.0 commit (no Windows binary from the project) + OpenSC MSI.
       - name: OpenBao 2.7.3 (official binary, sha256 checked)
         shell: bash
         run: |
           case "$RUNNER_OS-$RUNNER_ARCH" in
             Linux-X64)   a=openbao_2.7.3_linux_amd64.tar.gz;  h=131df9a21cf3dd2dff47107110b369c9974cbdaa482bcbc723b81b3403c68ecd ;;
+            Linux-ARM64) a=openbao_2.7.3_linux_arm64.tar.gz;  h=b505b07af4206fdf0e81b747fcb7e9e63f2c2b05e26ead973cce62d0ed07d0e0 ;;
             macOS-ARM64) a=openbao_2.7.3_darwin_arm64.tar.gz; h=1189f85499b36c0134e8e6bf0bffe71dfe1b085ab5d223324a5bccc2a59d62f7 ;;
             macOS-X64)   a=openbao_2.7.3_darwin_amd64.tar.gz; h=fff61d45dd5ca7bbae8668fc07e9d6c7a6662e94e5cdf729b798a8cfcb3a8196 ;;
             Windows-X64) a=openbao_2.7.3_windows_amd64.zip;   h=969e4872b21eeee7c9b4cd312e77027e624528ca7bc9dc2361311b97e34e6e90 ;;
+            Windows-ARM64) a=openbao_2.7.3_windows_arm64.zip; h=c4fbcec2c4b58281a42cadd541d11c42c797da58df5c9a53ba48507827e78221 ;;
             *) echo "no OpenBao binary is pinned for $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
           esac
           curl -sSfL -o "$RUNNER_TEMP/$a" "https://github.com/openbao/openbao/releases/download/v2.7.3/$a"
@@ -112,23 +118,24 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/softhsm
-          key: softhsm2-13e6e86b83748fef74046dbf0c91f664b7acc1c3-windows-2025-x64-openssl-eddsa-v2
+          key: softhsm2-13e6e86b83748fef74046dbf0c91f664b7acc1c3-windows-${{ runner.arch == 'ARM64' && '11-arm64' || '2025-x64' }}-openssl-eddsa-v2
       - name: SoftHSM2 2.7.0 from source (Windows, commit 13e6e86b, vcpkg OpenSSL)
         if: runner.os == 'Windows' && steps.softhsm-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
+          if [ "$RUNNER_ARCH" = ARM64 ]; then arch=arm64; else arch=x64; fi
           src="$RUNNER_TEMP/softhsm-src"; out="$RUNNER_TEMP/softhsm"; vcpkg="$VCPKG_INSTALLATION_ROOT"
           git init -q "$src" && git -C "$src" fetch -q --depth 1 https://github.com/softhsm/SoftHSMv2 13e6e86b83748fef74046dbf0c91f664b7acc1c3
           git -C "$src" checkout -q FETCH_HEAD
-          "$vcpkg/vcpkg" install openssl:x64-windows
-          cmake -S "$src" -B "$src/build" -A x64 -DCMAKE_TOOLCHAIN_FILE="$vcpkg/scripts/buildsystems/vcpkg.cmake" \
+          "$vcpkg/vcpkg" install "openssl:$arch-windows"
+          cmake -S "$src" -B "$src/build" -A "$arch" -DCMAKE_TOOLCHAIN_FILE="$vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DWITH_CRYPTO_BACKEND=openssl -DENABLE_EDDSA=ON -DDISABLE_NON_PAGED_MEMORY=ON -DBUILD_TESTS=OFF \
             -DCMAKE_INSTALL_PREFIX="$out"
           cmake --build "$src/build" --config Release
           cmake --install "$src/build" --config Release
           # the OpenSSL DLLs next to the module: Windows looks for a DLL's dependencies in its own folder
           m=$(find "$out" -iname 'softhsm2*.dll' -print -quit)
-          cp "$vcpkg"/installed/x64-windows/bin/*.dll "$(dirname "$m")/"
+          cp "$vcpkg/installed/$arch-windows/bin/"*.dll "$(dirname "$m")/"
           find "$out" -iname '*.dll'
       - name: SoftHSM2 module and OpenSC 0.27.1 MSI (Windows, sha256 checked)
         if: runner.os == 'Windows'
@@ -138,26 +145,30 @@ jobs:
           [ -n "$m" ] || { echo "softhsm2 DLL not found"; exit 1; }
           echo "PQ_SOFTHSM_MODULE=$(cygpath -w "$m")" >> "$GITHUB_ENV"
           echo "$(cygpath -w "$(dirname "$m")")" >> "$GITHUB_PATH"
-          f="$RUNNER_TEMP/OpenSC-0.27.1_x64.msi"
-          curl -sSfL -o "$f" https://github.com/OpenSC/OpenSC/releases/download/0.27.1/OpenSC-0.27.1_x64.msi
-          echo "88ea45e848063ff5f3594a457b7f023223472eae9c9c543f8035f7689bb7b319  $f" | sha256sum -c -
+          if [ "$RUNNER_ARCH" = ARM64 ]; then msi=OpenSC-0.27.1_arm64.msi; sum=16e058da0b056540e8d4bc452eb5d64bff0e6a94371c692a3fd087c19f39a08a
+          else msi=OpenSC-0.27.1_x64.msi; sum=88ea45e848063ff5f3594a457b7f023223472eae9c9c543f8035f7689bb7b319; fi
+          f="$RUNNER_TEMP/$msi"
+          curl -sSfL -o "$f" "https://github.com/OpenSC/OpenSC/releases/download/0.27.1/$msi"
+          echo "$sum  $f" | sha256sum -c -
           powershell -NoProfile -Command "\$p = Start-Process msiexec -ArgumentList '/i','$(cygpath -w "$f")','/qn','/norestart' -Wait -PassThru; exit \$p.ExitCode"
-          echo 'C:\Program Files\OpenSC Project\OpenSC\tools' >> "$GITHUB_PATH"
+          t=$(find /c/Program\ Files* -iname pkcs11-tool.exe -print -quit 2>/dev/null || true)   # not the same folder on Arm
+          [ -n "$t" ] || { echo "pkcs11-tool.exe not installed"; exit 1; }
+          cygpath -w "$(dirname "$t")" >> "$GITHUB_PATH"
       - name: pkcs11-tool and the SoftHSM2 module are found
         shell: bash
         run: |
           pkcs11-tool --version 2>&1 | head -2 || true   # classe-ok: C2 the || true takes the SIGPIPE; output is a few lines
           command -v pkcs11-tool
       - name: Install gitleaks 8.30.1 (sha256 checked)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
         run: |
           curl -sSfL -o gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tgz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/bin" && tar -xzf gitleaks.tgz -C "$RUNNER_TEMP/bin" gitleaks && rm gitleaks.tgz
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: File list, imports, deny-list, secrets (repository content, checked on Linux)
-        if: runner.os == 'Linux'
+      - name: File list, imports, deny-list, secrets (repository content, checked on Linux x86-64)
+        if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
         run: |
           python check_tree.py
