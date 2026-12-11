@@ -92,7 +92,13 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
 
 ## Install
 
-Python 3.10 or newer. From a clone:
+Python 3.10 or newer:
+
+```sh
+pip install pq-scitt
+```
+
+or, from a clone, with the versions the tests run on:
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
@@ -100,7 +106,7 @@ pip install --require-hashes -r requirements/ci.txt   # pinned, hash-checked dep
 pip install --no-deps .
 ```
 
-`pip install .` alone also works and resolves `cryptography>=50.0.1` (the only required dependency). On macOS on Intel
+The only required dependency is `cryptography>=50.0.1`; on Windows on Arm wheels start at 51.0.0. On macOS on Intel
 `cryptography` has no wheel since 49.0.0, so pip builds it from source, with Rust (1.83 or newer for 50.0.2, 1.85 or
 newer for 51.0.1, the newest on 2026-12-10) and OpenSSL, which must be 3.5 or newer for ML-DSA. Take Rust from
 [rustup](https://rustup.rs), not from Homebrew: Homebrew has no Intel bottles any more and would compile LLVM first.
@@ -112,7 +118,7 @@ export OPENSSL_DIR="$(brew --prefix openssl@3)"
 
 The minimum is not lowered there: 48.0.1, the last version with a wheel for it, has three published advisories
 (CVE-2026-69247, CVE-2026-69248, CVE-2026-69249, read on PyPI on 2026-12-10).
-SLH-DSA anchors need the optional `slh-dsa` package (`pip install '.[slh]'`, LGPL-3.0-or-later) or `liboqs-python`.
+SLH-DSA anchors need the optional `slh-dsa` package (`pip install 'pq-scitt[slh]'`, LGPL-3.0-or-later) or `liboqs-python`.
 Key files and the salts file of profile 2 `riservato` must be private to the running user: on POSIX owned by the user
 with no group or other permission bits; on Windows owned by the user (or by the token's default owner, Administrators
 for an elevated user) with access-allowed DACL entries only for the user, that owner, SYSTEM, Administrators and
