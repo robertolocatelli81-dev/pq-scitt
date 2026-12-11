@@ -187,9 +187,10 @@ jobs:
         run: |
           cd tests
           python -c 'import pq_scitt, sys; assert "site-packages" in pq_scitt.__file__, pq_scitt.__file__; print(pq_scitt.__file__)'
-          python -B -m unittest -v test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field test_anchor_keytool test_check_tree_newline test_timestamp 2>&1 | tee unittest.log
+          python -B -m unittest -v test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field test_anchor_keytool test_check_tree_newline test_timestamp test_scitt_cose 2>&1 | tee unittest.log
           # every skip with its reason, counted; POSIX sh is on every runner (Git Bash on Windows): it must not skip
           grep -o "skipped '.*'" unittest.log | sort | uniq -c || true
           if grep -q "skipped 'no POSIX sh" unittest.log; then echo "sh is missing on this runner"; exit 1; fi
           if grep -q "skipped 'no openssl" unittest.log; then echo "openssl is missing on this runner"; exit 1; fi
+          if grep -q "skipped 'no scitt-cose" unittest.log; then echo "scitt-cose is missing on this runner"; exit 1; fi
           python -B test_verify_ledger.py

@@ -8,6 +8,8 @@
   `REFUSED mldsa_non_disponibile` (reason added), `export` one line.
 - CI: also Linux and Windows on Arm, with the real HSM and Transit servers as on the other systems. The tests run on
   `cryptography` 51.0.1 (it was 50.0.2, which has no wheel for Windows on Arm); the minimum stays 50.0.1.
+- Interoperability test with an independent library, `scitt-cose` 0.6.0: statements and receipts of the three
+  algorithms, ML-DSA-65 included, verified by code that is not ours (`tests/test_scitt_cose.py`; README, "What it does not do").
 
 ## 0.3.0 (2026-12-10): time-stamp of an export (RFC 3161 token, RFC 9921 CTT)
 
