@@ -6,7 +6,9 @@ Positive control first (a good export passes), then every alteration of the prof
 reason, then generative tests (≥ 20,000 mutants) with the positive control of the bench itself (a deliberately
 broken verifier must be caught). Real ledgers are used on a COPY in a temporary folder, sha256 before = after.
 """
+import contextlib
 import hashlib
+import io
 import os
 import random
 import shutil
@@ -14,12 +16,14 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 RADICE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, RADICE)
 # origin lines: the modules come from the installed pq_scitt package.
 sys.path.insert(1, os.path.join(RADICE, "chain"))
 
+from cryptography.exceptions import UnsupportedAlgorithm  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ed25519, mldsa  # noqa: E402
 
 from pq_scitt.scitt import cbor as cbor  # noqa: E402
@@ -1372,6 +1376,25 @@ class TestCLIExport(unittest.TestCase):
                                    "--effimere"]), 0)
         self.assertEqual(self._verifica(u, -49), 0)
         self.assertEqual(self._verifica(u, -19), 1)
+
+    def test_mldsa_assente_dalla_libreria(self):
+        """a `cryptography` with the module and not the algorithm, as 47.0.0"""
+        u, w = os.path.join(self.d, "u"), os.path.join(self.d, "w")
+        esporta = [self.reg, u, "--nome", "r", "--versione", "1", "--payload", "riservato", "--alg", "-49"]
+        self.assertEqual(sx._main(esporta + ["--effimere"]), 0)
+        no = UnsupportedAlgorithm("ML-DSA-65 is not supported by this backend.")
+        with mock.patch.object(mldsa, "MLDSA65PrivateKey") as s, mock.patch.object(mldsa, "MLDSA65PublicKey") as p:
+            s.from_seed_bytes.side_effect = s.generate.side_effect = p.from_public_bytes.side_effect = no
+            b = io.StringIO()
+            with contextlib.redirect_stdout(b):
+                self.assertEqual(self._verifica(u, -49), 1)
+            self.assertIn("REFUSED mldsa_non_disponibile", b.getvalue())
+            self.assertIn("mldsa_non_disponibile", sv.MOTIVI)
+            esporta[1] = w
+            self.assertNotEqual(sx._main(esporta + ["--effimere"]), 0)
+            with self.assertRaisesRegex(sx.ExportError, "no ML-DSA-65"):
+                sx.carica_firmatario("file:x", -49)
+        self.assertFalse(os.path.exists(w))
 
     def test_scelte_obbligatorie(self):
         u = os.path.join(self.d, "u")
