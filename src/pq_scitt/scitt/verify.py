@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional, Tuple
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric import ed25519, mldsa
 
 try:
@@ -55,7 +55,7 @@ MOTIVI = cbor.MOTIVI + (
     "header_protetto_fuori_profilo", "header_non_protetto_fuori_profilo", "cty_fuori_profilo", "cwt_fuori_profilo",
     "iss_fuori_profilo", "receipt_assente", "troppe_receipt", "vds_non_ammesso", "vdp_fuori_profilo",
     "prova_fuori_profilo", "indice_oltre_albero", "percorso_lunghezza", "payload_receipt_attaccato",
-    "payload_statement_assente", "firma_lunghezza", "chiave_ed25519_rifiutata", "firma_receipt_non_valida",
+    "payload_statement_assente", "firma_lunghezza", "mldsa_non_disponibile", "chiave_ed25519_rifiutata", "firma_receipt_non_valida",
     "firma_statement_non_valida", "sub_diversi", "radice_non_attesa", "tree_size_non_atteso",
     "payload_non_json", "catena_riga_non_valida", "politica_fuori_profilo", "tree_size_non_firmato",
     "chiave_revocata", "chiave_fuori_validita", "revocate_fuori_forma", "impegno_non_valido",
@@ -153,6 +153,8 @@ def _verifica_firma(alg: int, pub: bytes, firma: bytes, messaggio: bytes, motivo
             ed25519.Ed25519PublicKey.from_public_bytes(pub).verify(firma, messaggio)
         else:
             mldsa.MLDSA65PublicKey.from_public_bytes(pub).verify(firma, messaggio)
+    except UnsupportedAlgorithm:      # 47.0.0 has the module and not the algorithm: not checked, so not accepted
+        raise _Rifiuto("mldsa_non_disponibile", cosa) from None
     except (InvalidSignature, ValueError):
         raise _Rifiuto(motivo, cosa) from None
 

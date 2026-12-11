@@ -3,6 +3,9 @@
 ## Unreleased
 
 - README: `pip install pq-scitt` (on PyPI since 0.3.0).
+- With a `cryptography` that has the `mldsa` module and not the algorithm (measured with the Linux wheel of 47.0.0, older
+  than the 50.0.1 this package requires), `--alg -49` ended in a Python traceback. `verify` now answers
+  `REFUSED mldsa_non_disponibile` (reason added), `export` one line.
 - CI: also Linux and Windows on Arm, with the real HSM and Transit servers as on the other systems. The tests run on
   `cryptography` 51.0.1 (it was 50.0.2, which has no wheel for Windows on Arm); the minimum stays 50.0.1.
 

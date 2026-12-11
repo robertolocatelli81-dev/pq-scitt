@@ -307,6 +307,14 @@ def firmatario_ed25519(chiave: ed25519.Ed25519PrivateKey, alg: int = ALG_ED25519
     return Firmatario(alg, chiave.public_key().public_bytes_raw(), chiave.sign)
 
 
+def _serve_mldsa() -> None:
+    """cryptography 47.0.0 has the module and not the algorithm."""
+    try:
+        mldsa.MLDSA65PrivateKey.from_seed_bytes(bytes(32))
+    except UnsupportedAlgorithm:
+        raise ExportError("this cryptography has no ML-DSA-65 (cryptography>=50.0.1 needed)") from None
+
+
 def firmatario_mldsa65(chiave: mldsa.MLDSA65PrivateKey) -> Firmatario:
     # RFC 9964: empty ctx. sign(data) without context = empty context (FIPS 204 Algorithm 2).
     return Firmatario(ALG_MLDSA65, chiave.public_key().public_bytes_raw(), chiave.sign)
@@ -382,6 +390,8 @@ def carica_firmatario(uri: str, alg: int) -> Firmatario:
     """CLOSED list of URIs (amendment 7): file:PATH; pkcs11:/awskms:/awskms-http:/vault:/nethsm: (Ed25519) and
     awskms-mldsa65: (ML-DSA-65) from the backends of pq_scitt/kms.py, reused. The private key of the
     KMS/HSM backends does not enter the process; the file: one does (like the file: backend of cryptovalid_kms)."""
+    if alg == ALG_MLDSA65:
+        _serve_mldsa()
     if alg not in LUNGHEZZA_FIRMA:
         raise ExportError("allowed alg: -19, -8, -49")
     if type(uri) is not str:
@@ -927,6 +937,7 @@ def _main(argv=None) -> int:
 
             def nuovo():
                 if a.alg == ALG_MLDSA65:
+                    _serve_mldsa()
                     return firmatario_mldsa65(mldsa.MLDSA65PrivateKey.generate())
                 return firmatario_ed25519(ed25519.Ed25519PrivateKey.generate(), a.alg)
             issuer, ts, politica = nuovo(), nuovo(), nuovo()
