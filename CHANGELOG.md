@@ -10,6 +10,10 @@
   `cryptography` 51.0.1 (it was 50.0.2, which has no wheel for Windows on Arm); the minimum stays 50.0.1.
 - Interoperability test with an independent library, `scitt-cose` 0.6.0: statements and receipts of the three
   algorithms, ML-DSA-65 included, verified by code that is not ours (`tests/test_scitt_cose.py`; README, "What it does not do").
+- It updates itself (it proposes, it does not apply): Dependabot every week for the Actions and pip; the CI also runs
+  every Tuesday; `SOURCES.json` lists the releases and commits the CI downloads (gitleaks, OpenSC, SoftHSM2, OpenBao)
+  and `.github/workflows/sources-drift.yml` checks them every Tuesday with `fonti.py` of omega-nucleo-comune. On
+  2026-12-12 SoftHSM2 had a commit newer than the one the CI builds; updating it is a change of its own.
 
 ## 0.3.0 (2026-12-10): time-stamp of an export (RFC 3161 token, RFC 9921 CTT)
 
