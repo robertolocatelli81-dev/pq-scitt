@@ -1,0 +1,40 @@
+{
+  "format": "omega-sources/1",
+  "sources": [
+    {
+      "id": "gitleaks",
+      "kind": "github-release",
+      "ref": "gitleaks/gitleaks",
+      "pinned": "v8.30.1",
+      "why": "secret scan of every push (.github/workflows, release binary and checksum pinned)"
+    },
+    {
+      "id": "opensc",
+      "kind": "github-release",
+      "ref": "OpenSC/OpenSC",
+      "pinned": "0.27.1",
+      "why": "OpenSC MSI of the Windows HSM tests (sha256 pinned in the CI)"
+    },
+    {
+      "id": "softhsm2",
+      "kind": "github-commit",
+      "ref": "softhsm/SoftHSMv2@main",
+      "pinned": "13e6e86b83748fef74046dbf0c91f664b7acc1c3",
+      "why": "SoftHSM2 built for the Windows HSM tests (commit pinned in the CI)"
+    },
+    {
+      "id": "openbao",
+      "kind": "github-release",
+      "ref": "openbao/openbao",
+      "pinned": "v2.7.3",
+      "why": "the Transit server of the KMS tests (binary pinned in the CI)"
+    },
+    {
+      "id": "omega-nucleo-fonti",
+      "kind": "github-commit",
+      "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
+      "pinned": "58268c0b80fc66f3bd18c433619b5de7e36a5261",
+      "why": "this check itself (.github/workflows/sources-drift.yml checks out fonti.py at this commit)"
+    }
+  ]
+}

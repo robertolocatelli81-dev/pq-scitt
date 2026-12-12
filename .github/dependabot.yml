@@ -1,3 +1,6 @@
+# Self-updating (Roberto's rule of 2026-12-12): every week Dependabot proposes, as pull requests that the CI
+# tests, the new versions of the pinned GitHub Actions and of the dependencies of every folder with a manifest.
+# Nothing is merged by itself: a pin changes only after review (pins by hash are re-measured with their tests).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -5,6 +8,7 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: pip
-    directory: /requirements
+    directories:
+      - "/"
     schedule:
       interval: weekly
