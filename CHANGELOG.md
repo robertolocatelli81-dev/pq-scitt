@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 (2026-12-12): ML-DSA missing from `cryptography` is a refusal, CI on Arm, interoperability test
 
 - README: `pip install pq-scitt` (on PyPI since 0.3.0).
 - With a `cryptography` that has the `mldsa` module and not the algorithm (measured with the Linux wheel of 47.0.0, older
