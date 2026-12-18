@@ -19,7 +19,7 @@ Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA
 - `pq_scitt.scitt.export`, `pq_scitt.scitt.verify`, `pq_scitt.scitt.cbor` (`pq-scitt export`, `pq-scitt verify`):
   export such a ledger as IETF SCITT Transparent Statements (COSE_Sign1, RFC 9943) with RFC 9162 Merkle inclusion
   proofs in the receipts (RFC 9942), and verify an export with a closed verifier. Algorithms: Ed25519 (-19, RFC 9864),
-  EdDSA (-8, interop mode; marked Deprecated in the IANA COSE Algorithms registry by RFC 9864), ML-DSA-65 (-49, RFC 9964). Profile 2 adds a signed issue time, key validity windows,
+  EdDSA (-8, interop mode; marked Deprecated in the IANA COSE Algorithms registry by RFC 9864), ML-DSA-65 (-49, RFC 9964); on the prototype branch also the composite ML-DSA-65 + ECDSA P-384 of RFC 10073 under the private-use number -65556 (`docs/COMPOSITE.md`). Profile 2 adds a signed issue time, key validity windows,
   revoked key ids, per-entry salted commitments and RFC 9162 consistency proofs between two exports.
 - `pq_scitt.scitt.timestamp` (`pq-scitt timestamp request | attach`, since 0.3.0): an RFC 3161 time-stamp token on an
   export (RFC 9921, "COSE, then timestamp"), so that the time of the signatures rests on a third party and not only on
@@ -221,7 +221,7 @@ pip install --require-hashes -r requirements/ci.txt && pip install --no-deps .
 cd tests
 python -m unittest test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http \
     test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field \
-    test_anchor_keytool test_check_tree_newline test_timestamp test_scitt_cose
+    test_anchor_keytool test_check_tree_newline test_timestamp test_scitt_cose test_composite
 python test_verify_ledger.py
 cd .. && python check_tree.py   # the repository holds only the files listed in FILE_LIST.tsv
 python check_tree.py --update    # after changing or adding files: rewrites FILE_LIST.tsv, then runs the checks

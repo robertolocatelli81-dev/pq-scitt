@@ -34,6 +34,11 @@ Test vectors in tests/ come from third parties and keep their own terms:
 - tests/data/wycheproof_ed25519_test.json: Project Wycheproof (C2SP/wycheproof, testvectors_v1/ed25519_test.json,
   unchanged, sha256 ea80ffebac085e21cb9d3e903e7fa2b448d96702da5b31f061d0b83b430b74b3, equal to the file at commit
   d17cc89fa5c8f4f4d378b5385ebf75da5d0926c9, checked on 2026-11-08), Apache License 2.0.
+- tests/data/rfc10073_appendix_e_mldsa65_p384.txt: unmodified portions of RFC 10073, Appendix E (the global message
+  and context, and the test case id-MLDSA65-ECDSA-P384-SHA512), under section 3.c.iii of the IETF Trust's Legal
+  Provisions Relating to IETF Documents (effective 2015-03-25, read on 2026-12-18). Source: RFC 10073,
+  https://www.rfc-editor.org/rfc/rfc10073, Copyright (c) 2026 IETF Trust and the persons identified as the document
+  authors. src/pq_scitt/composite.py is written from the text of that RFC; no code is copied from it.
 - tests/test_timestamp.py: the signature and the imprints of RFC 9921 (section 3.1.1 and Appendix A), hexadecimal
   values. Source: RFC 9921, https://www.rfc-editor.org/rfc/rfc9921, IETF Trust and its authors.
 - src/pq_scitt/scitt/timestamp.py and tests/tsa_locale.py: the DER reader, the checks of the token and the test TSA

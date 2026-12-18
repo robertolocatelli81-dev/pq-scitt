@@ -2,7 +2,7 @@
 include NOTICE CHANGELOG.md CONTRIBUTING.md SECURITY.md FILE_LIST.tsv check_tree.py MANIFEST.in
 recursive-include requirements *.txt
 recursive-include tests *.py
-recursive-include tests/data *.json
+recursive-include tests/data *.json *.txt
 recursive-include examples *.jsonl
 recursive-include docs *.md
 global-exclude __pycache__ *.py[cod]

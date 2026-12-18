@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased: prototype of the composite signature (branch `prototipo-composita-20261218`, not released)
+
+- New: `--alg -65556`, the composite signature ML-DSA-65 + ECDSA P-384 (`id-MLDSA65-ECDSA-P384-SHA512` of RFC 10073),
+  in `pq-scitt export`, `verify` and `timestamp`. The number is one of those the IANA registry "COSE Algorithms"
+  reserves for private use (less than -65536): on 2026-12-18 the registry has no composite algorithm and
+  `draft-ietf-jose-pq-composite-sigs-07` only asks for -56. Rules, the table of numbers and what happens when IANA
+  registers one: `docs/COMPOSITE.md`; code: `pq_scitt.composite`. Keys: `--effimere`, or `file:` with 192 hexadecimal
+  digits (RFC 10073 §4.2); no KMS or HSM. The ECDSA part has low `s`, when signing and when verifying: reason
+  added, `firma_composita_s_alta`.
+- Measured on 2026-12-18: the test case `id-MLDSA65-ECDSA-P384-SHA512` of RFC 10073, Appendix E (public key from the
+  private one, both signatures, the context); the COSE example A.2 of the draft -07 for `ML-DSA-65-ES384` (the `M'` it
+  prints, the key, the signature), read from a file outside the repository (`PQ_SCITT_DRAFT_COMPOSITE`).
+- Changed: `lunghezza_firma_ammessa(alg, n)` replaces the comparison with `LUNGHEZZA_FIRMA[alg]` (a composite signature
+  has 3317 to 3413 bytes); an algorithm of the list without a verifier is `alg_non_atteso`, where the code had an
+  `else` that took it for ML-DSA-65 (no such algorithm existed: nothing changes for the exports of 0.3.0).
+- Tests: `tests/test_composite.py`.
+
 ## 0.3.1 (2026-12-12): ML-DSA missing from `cryptography` is a refusal, CI on Arm, interoperability test
 
 - README: `pip install pq-scitt` (on PyPI since 0.3.0).

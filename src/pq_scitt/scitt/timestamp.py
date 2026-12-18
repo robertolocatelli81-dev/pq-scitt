@@ -568,7 +568,7 @@ def _main(argv=None) -> int:
     q.add_argument("risposta", help="the TSA's reply (TimeStampResp, DER)")
     q.add_argument("uscita", help="NEW folder")
     q.add_argument("--tsa-ca", required=True, metavar="PEM", help="trust anchors of the TSA")   # classe-ok: C19 leggi_radici reads it first (exit 2)
-    q.add_argument("--alg", type=int, required=True, choices=(sx.ALG_ED25519, sx.ALG_EDDSA, sx.ALG_MLDSA65))
+    q.add_argument("--alg", type=int, required=True, choices=sx.ALG_AMMESSI)
     q.add_argument("--ts-pub", required=True)
     q.add_argument("--politica-pub", required=True)
     a = p.parse_args(argv)

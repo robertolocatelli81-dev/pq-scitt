@@ -12,7 +12,8 @@ written before the code:
   - Receipt = COSE_Sign1 of the TS, detached payload = root, inclusion proof in {396: {-1: [bstr]}} (RFC 9942 §5.2.1);
   - Transparent Statement = Signed Statement with {394: [receipt]} (RFC 9943 §7).
 Algorithms: -19 Ed25519 (default, RFC 9864), -8 EdDSA only on request (deprecated by RFC 9864; for external
-verifiers that do not know -19), -49 ML-DSA-65 (RFC 9964, empty ctx). The TS key differs from the Issuer key
+verifiers that do not know -19), -49 ML-DSA-65 (RFC 9964, empty ctx), -65556 the composite ML-DSA-65 + ECDSA P-384
+of RFC 10073 under a private-use number (docs/COMPOSITE.md). The TS key differs from the Issuer key
 (RFC 9943 §9.4). Before the export the ledger's hash chain is verified: broken chain = export refused.
 
 Profile amendments 6-7 (08/11): payload `chiaro` (the whole line) or `riservato` (only idx, prev_hash, self_hash);
@@ -51,11 +52,11 @@ from cryptography.hazmat.primitives.asymmetric import ed25519, mldsa
 
 try:
     from pq_scitt.scitt import cbor as cbor
-    from pq_scitt import filepriv, strict_json
+    from pq_scitt import composite, filepriv, strict_json
 except ImportError:  # source tree
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from pq_scitt.scitt import cbor as cbor
-    from pq_scitt import filepriv, strict_json
+    from pq_scitt import composite, filepriv, strict_json
 
 PROFILO = "omega-scitt/1"
 PROFILO_2 = "omega-scitt/2"
@@ -63,8 +64,21 @@ VERSIONI = (1, 2)
 ALG_ED25519 = -19
 ALG_EDDSA = -8
 ALG_MLDSA65 = -49
-LUNGHEZZA_FIRMA = {ALG_ED25519: 64, ALG_EDDSA: 64, ALG_MLDSA65: 3309}
-LUNGHEZZA_CHIAVE = {ALG_ED25519: 32, ALG_EDDSA: 32, ALG_MLDSA65: 1952}
+# docs/COMPOSITE.md, rules 3-6: id-MLDSA65-ECDSA-P384-SHA512 of RFC 10073 under a number "Reserved for Private Use"
+# (IANA COSE Algorithms: less than -65536). Not -56, the number draft-ietf-jose-pq-composite-sigs-07 asks for.
+ALG_COMPOSITA = -65556
+TABELLA_ALG = 1   # version of the table of docs/COMPOSITE.md, rule 5: it only grows
+# The closed list of algorithms and the length of a signature of each: a number, or for the composite the range of
+# 3309 bytes of ML-DSA-65 plus a DER ECDSA signature of P-384 (8 to 104 bytes).
+LUNGHEZZA_FIRMA = {ALG_ED25519: 64, ALG_EDDSA: 64, ALG_MLDSA65: 3309,
+                   ALG_COMPOSITA: range(composite.FIRMA_MIN, composite.FIRMA_MAX + 1)}
+LUNGHEZZA_CHIAVE = {ALG_ED25519: 32, ALG_EDDSA: 32, ALG_MLDSA65: 1952, ALG_COMPOSITA: composite.LUNGHEZZA_PUB}
+ALG_AMMESSI = tuple(LUNGHEZZA_FIRMA)
+
+
+def lunghezza_firma_ammessa(alg: int, n: int) -> bool:
+    attesa = LUNGHEZZA_FIRMA.get(alg) if type(alg) is int else None   # outside the list: no length is the right one
+    return n in attesa if isinstance(attesa, range) else attesa is not None and n == attesa
 
 H_ALG, H_CTY, H_KID, H_CWT, H_RECEIPTS, H_VDS, H_VDP = 1, 3, 4, 15, 394, 395, 396
 H_CTT = 270   # 3161-ctt (RFC 9921): an RFC 3161 token over the signature; docs/TIMESTAMP.md
@@ -320,6 +334,14 @@ def firmatario_mldsa65(chiave: mldsa.MLDSA65PrivateKey) -> Firmatario:
     return Firmatario(ALG_MLDSA65, chiave.public_key().public_bytes_raw(), chiave.sign)
 
 
+def firmatario_composita(priv: bytes) -> Firmatario:
+    """docs/COMPOSITE.md: the 96 bytes of RFC 10073 §4.2; empty context, low s."""
+    try:
+        return Firmatario(ALG_COMPOSITA, composite.chiave_pubblica(priv), lambda m: composite.firma(priv, m))
+    except composite.ErroreComposita as e:
+        raise ExportError(str(e)) from None
+
+
 MAX_FILE_CHIAVE = 64 * 1024
 SCHEMI_KMS_ED25519 = ("pkcs11", "awskms", "awskms-http", "vault", "nethsm")
 
@@ -364,6 +386,11 @@ def _leggi_file_chiave(percorso: str) -> bytes:
 def _chiave_da_byte(dati: bytes, alg: int) -> Firmatario:
     """Unencrypted PEM PKCS#8, or 64 hex digits (32-byte seed). Type consistent with alg. Anything else = refusal."""
     testo = dati.strip()
+    if alg == ALG_COMPOSITA:   # docs/COMPOSITE.md, rule 8: the 96 bytes of RFC 10073 §4.2 in hexadecimal, no PEM
+        if not re.fullmatch(rb"[0-9a-fA-F]{%d}" % (2 * composite.LUNGHEZZA_PRIV), testo):
+            raise ExportError("key file: alg %d needs %d hex digits (RFC 10073 §4.2: ML-DSA seed, then ECPrivateKey)"
+                              % (ALG_COMPOSITA, 2 * composite.LUNGHEZZA_PRIV))
+        return firmatario_composita(bytes.fromhex(testo.decode("ascii")))
     if testo.startswith(b"-----BEGIN PRIVATE KEY-----"):
         if not testo.endswith(b"-----END PRIVATE KEY-----") or testo.count(b"-----BEGIN") != 1:
             raise ExportError("key file: a single PEM block «PRIVATE KEY» and nothing else")
@@ -393,7 +420,7 @@ def carica_firmatario(uri: str, alg: int) -> Firmatario:
     if alg == ALG_MLDSA65:
         _serve_mldsa()
     if alg not in LUNGHEZZA_FIRMA:
-        raise ExportError("allowed alg: -19, -8, -49")
+        raise ExportError("allowed alg: -19, -8, -49, %d" % ALG_COMPOSITA)
     if type(uri) is not str:
         raise ExportError("key URI: string")
     schema, sep, resto = uri.partition(":")
@@ -402,6 +429,9 @@ def carica_firmatario(uri: str, alg: int) -> Firmatario:
     if schema == "file":
         return _chiave_da_byte(_leggi_file_chiave(resto), alg)
     if schema in SCHEMI_KMS_ED25519 or schema == "awskms-mldsa65":
+        if alg == ALG_COMPOSITA:   # docs/COMPOSITE.md, rule 8: no backend signs both parts over M'
+            raise ExportError("%s: no composite signature (alg %d) from a KMS or HSM: file: or --effimere"
+                              % (schema, ALG_COMPOSITA))
         try:
             return _firmatario_kms(_cryptovalid_kms(), schema, resto, uri, alg)
         except ExportError:
@@ -450,10 +480,14 @@ def _cryptovalid_kms():
 
 def _firma_regge(alg: int, pub: bytes, firma: bytes, messaggio: bytes) -> bool:
     try:
+        if alg == ALG_COMPOSITA:
+            return composite.verifica_profilo(pub, firma=firma, messaggio=messaggio) is None
         if alg == ALG_MLDSA65:
             mldsa.MLDSA65PublicKey.from_public_bytes(pub).verify(firma, messaggio)
-        else:
+        elif alg in (ALG_ED25519, ALG_EDDSA):
             ed25519.Ed25519PublicKey.from_public_bytes(pub).verify(firma, messaggio)
+        else:
+            return False
     except (InvalidSignature, ValueError):
         return False
     return True
@@ -473,7 +507,7 @@ def _sign1(f: Firmatario, protetto_mappa: dict, payload: bytes, attaccato: bool,
     except Exception as e:   # KMS/HSM backend: network, credentials, 4096-byte limit of AWS KMS RAW (ML-DSA)
         raise ExportError("signature not produced (%d bytes to sign): %s: %s"
                           % (len(messaggio), type(e).__name__, str(e)[:200])) from None
-    if len(firma) != LUNGHEZZA_FIRMA[f.alg]:
+    if type(firma) is not bytes or not lunghezza_firma_ammessa(f.alg, len(firma)):
         raise ExportError("unexpected signature length")
     # Amendment 7: a backend (HSM/KMS) that signs with another key must not produce an export.
     if not _firma_regge(f.alg, f.pub, firma, messaggio):
@@ -883,7 +917,10 @@ def _main(argv=None) -> int:
     p.add_argument("--formato", choices=tuple(CTY_DI_FORMATO), default="ops")
     p.add_argument("--payload", choices=MODI_PAYLOAD, required=True, action=_UnaVolta,
                    help="chiaro = the whole line; riservato = only idx, prev_hash, self_hash")
-    p.add_argument("--alg", type=int, choices=(ALG_ED25519, ALG_EDDSA, ALG_MLDSA65), default=ALG_ED25519)
+    p.add_argument("--alg", type=int, choices=ALG_AMMESSI, default=ALG_ED25519,
+                   help="-19 Ed25519 (default), -8 EdDSA, -49 ML-DSA-65, %d ML-DSA-65 + ECDSA P-384 composite "
+                   "(docs/COMPOSITE.md). -19 and -8 are quantum-vulnerable: NIST IR 8547 deprecates them after 2030"
+                   % ALG_COMPOSITA)
     p.add_argument("--iss", default="pq-scitt.issuer.local")
     p.add_argument("--iss-ts", default="pq-scitt.ts.local")
     p.add_argument("--chiave-issuer", action=_UnaVolta)
@@ -936,6 +973,8 @@ def _main(argv=None) -> int:
                 p.error("--chiave-issuer, --chiave-ts and --chiave-politica are needed, or --effimere")
 
             def nuovo():
+                if a.alg == ALG_COMPOSITA:
+                    return firmatario_composita(composite.genera())
                 if a.alg == ALG_MLDSA65:
                     _serve_mldsa()
                     return firmatario_mldsa65(mldsa.MLDSA65PrivateKey.generate())
