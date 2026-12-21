@@ -67,7 +67,9 @@ copied unchanged.
 10. `timestamp renew-request FOLDER FILE [--hash sha384|sha512]` writes the request for the next link (SHA-512 by
     default); when the folder has no `renewal.json` yet, link 0 is the token of the receipt. `timestamp renew-attach
     FOLDER REPLY --tsa-ca PEM` adds the token of the reply as the next link and writes `renewal.json` only if the whole
-    document verifies at the time of the clock; otherwise `rinnovo_non_valido` and the folder is as it was.
+    document verifies at the time of the clock and is at most 4 MiB, the most `verify` reads; otherwise
+    `rinnovo_non_valido` and the folder is as it was. A `renewal.json.new` already in the folder (a renewal interrupted)
+    is a refusal: nothing is written through it.
 11. `verify --tsa-ca PEM` reads `renewal.json` when it is in the folder, never ignores it, and verifies every link with
     the same anchors at the time of the clock. A link holds when its token passes rule 6 over its own imprint with the
     hash of its link; T of rule 7 is its time. The registry of omega-nucleo-comune (`omega-registry/1`) must name every
@@ -78,7 +80,7 @@ copied unchanged.
     not be disallowed now (`expired`). The output adds the number of links, the upper bound (T of link 0), the time of
     the last link and the last year by which to renew. Refused: `rinnovo_non_valido` with the reason of
     omega-nucleo-comune (`bad_stamp: links[1]`, `unknown_key: document`, ...); a `renewal.json` without `--tsa-ca`, or
-    one that is not a regular file, is refused. Without `renewal.json` the verifier does what it did in 0.3.0.
+    one that is not a regular file or is larger than 4 MiB, is refused. Without `renewal.json` the verifier does what it did in 0.3.0.
 
 What the renewal does not prove: that the TSA's clock was right, or anything once a link was renewed too late. The
 anchors are the same for every link: a later TSA under another root needs that root in the same PEM file. The

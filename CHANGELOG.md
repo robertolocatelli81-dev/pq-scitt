@@ -14,6 +14,8 @@
   token and of its certificates must have a name in the core's registry (`omega-registry/1`), or the link fails.
   Reason added: `rinnovo_non_valido`. Rules: `docs/TIMESTAMP.md`, "Renewal"; tests: `TestRenewal` in
   `tests/test_timestamp.py`. Without `renewal.json` the verifier answers as before.
+  A document that would exceed the size the verifier reads (`cbor.MAX_BYTES`) is not written, and a
+  `renewal.json.new` already there is refused (`rinnovo_non_valido`, with the reason).
 - Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.7.0 (commit c4f8a55), copied by its `nucleo_sync.py`; it
   was 0.2.0. `pq_scitt/ed25519_keys.py` uses the core's `ed25519_order`, the module the core took from this package
   in its 0.7.0 with one change: `strict_problem` answers `key_not_decodable` for a key that is not bytes or bytearray

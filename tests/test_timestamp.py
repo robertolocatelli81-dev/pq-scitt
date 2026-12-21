@@ -840,6 +840,80 @@ class TestRenewal(Base):
         e = sv.verifica_cartella(c, **self.arg)                    # not stamped: the document is not ignored
         self.assertEqual((e.ok, e.motivo), (False, "rinnovo_non_valido"))
 
+    def test_document_over_the_bound_of_verify(self):
+        """NEMESIS 21/12: rinnova wrote a renewal.json that verify then refused (64 links of tokens near 64 KiB pass
+        4 MiB: measured 4225842 bytes at link 55). The writer has the reader's bound; cbor.MAX_BYTES is shrunk here."""
+        tm.rinnova(self.c, self.link(_anno(2030)), self.radici, _anno(2031))
+        doc = self.documento()
+        prossimo = self.link(_anno(2030, 7))
+        with mock.patch.object(cbor, "MAX_BYTES", len(doc) + 100):
+            with self.assertRaises(tm.MarcaError) as e:
+                tm.rinnova(self.c, prossimo, self.radici, _anno(2031))
+            self.assertEqual(e.exception.dettaglio, "renewal.json: larger than %d bytes" % (len(doc) + 100))
+            self.assertEqual(self.documento(), doc)
+            self.assertIsInstance(self.motivo(adesso=_anno(2031)), dict)        # what is there is still read
+        with mock.patch.object(cbor, "MAX_BYTES", len(doc) - 1):                # the reader's bound, same words
+            self.assertEqual(self.motivo(adesso=_anno(2031)),
+                             ("rinnovo_non_valido", "renewal.json: larger than %d bytes" % (len(doc) - 1)))
+        r = tm.rinnova(self.c, prossimo, self.radici, _anno(2031))           # positive: under the bound it is written
+        self.assertEqual(r["links"], 3)
+
+    def test_left_over_new_file_or_link(self):
+        """NEMESIS 21/12: renewal.json.new already there (a renewal interrupted, or a link planted in the folder) is a
+        refusal; nothing is written through it and renewal.json does not change."""
+        tm.rinnova(self.c, self.link(_anno(2030)), self.radici, _anno(2031))
+        doc, nuovo = self.documento(), os.path.join(self.c, tm.RINNOVO + ".new")
+        bersaglio = self.p("target")
+        with open(bersaglio, "wb") as f:
+            f.write(b"untouched")
+        casi = [("a file", lambda: shutil.copyfile(bersaglio, nuovo))]
+        if hasattr(os, "symlink"):
+            casi.append(("a link", lambda: os.symlink(bersaglio, nuovo)))
+        for nome, metti in casi:
+            with self.subTest(nome):
+                try:
+                    metti()
+                except OSError as e:                     # Windows without the right to make links
+                    self.skipTest("no symbolic link here: %s" % type(e).__name__)
+                with self.assertRaises(tm.MarcaError) as e:
+                    tm.rinnova(self.c, self.link(_anno(2030, 7)), self.radici, _anno(2031))
+                self.assertIn("renewal.json.new exists", e.exception.dettaglio)
+                self.assertEqual(self.documento(), doc)
+                with open(bersaglio, "rb") as f:
+                    self.assertEqual(f.read(), b"untouched")
+                os.unlink(nuovo)
+
+    def test_dangling_link_is_not_no_document(self):
+        """A renewal.json that is a link to nothing is refused, never read as "no renewal" (lexists, not exists)."""
+        try:
+            os.symlink(self.p("nothing"), os.path.join(self.c, tm.RINNOVO))
+        except (OSError, AttributeError) as e:
+            self.skipTest("no symbolic link here: %s" % type(e).__name__)
+        self.assertEqual(self.motivo()[0], "rinnovo_non_valido")
+        with self.assertRaises(tm.MarcaError) as e:
+            tm.richiesta_rinnovo(self.c)
+        self.assertEqual(e.exception.motivo, "rinnovo_non_valido")
+
+    def test_renewal_of_an_export_verified_without_anchors(self):
+        """An export with no token and a renewal.json that would hold: without --tsa-ca it is refused with its reason,
+        before any token is read."""
+        c = self.esporta("senza")
+        dati = cbor.dumps(self.firma0(c))
+        tok = T.token(T.tstinfo(hashlib.sha512(dati).digest(), IAT), self.tsa, certi=[self.inter[1]])
+        with open(os.path.join(c, tm.RINNOVO), "w") as f:
+            f.write(longterm.append_link(None, "sha512", "rfc3161", tok))
+        e = sv.verifica_cartella(c, **self.arg)
+        self.assertEqual((e.ok, e.motivo, e.dettaglio),
+                         (False, "rinnovo_non_valido", "renewal.json without a token verified with --tsa-ca"))
+
+    def test_line_of_the_output(self):
+        r = {"links": 3, "not_after": IAT, "last_stamp": _anno(2034), "renew_by": 2035, "deprecated": ["ES256", "RS256"]}
+        self.assertEqual(tm.descrivi_rinnovo(r), "; renewal of 3 links holds: upper bound %s, last stamp %s, renew by "
+                         "the end of 2035, deprecated now: ES256 RS256" % (_iso(IAT), _iso(_anno(2034))))
+        r.update(renew_by=None, deprecated=[], last_stamp=253402300799)
+        self.assertTrue(tm.descrivi_rinnovo(r).endswith("last stamp 9999-12-31T23:59:59Z, no end year in the registry"))
+        self.assertEqual(tm.descrivi_rinnovo(None), "")
+
     def test_cli(self):
         pub = ["--alg", "-19", "--ts-pub", self.k[1].pub.hex(), "--politica-pub", self.k[2].pub.hex()]
         ca = self.p("ca.pem")

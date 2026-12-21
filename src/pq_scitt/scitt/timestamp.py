@@ -15,7 +15,7 @@ import re
 import shutil
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from typing import List, NamedTuple, Optional
 
@@ -597,7 +597,7 @@ def _rinnovo_di(cartella: str):
     if os.path.lexists(os.path.join(cartella, RINNOVO)):
         dati = sv._leggi_file(cartella, RINNOVO)
         if isinstance(dati, sv.Esito):
-            raise MarcaError("rinnovo_non_valido", dati.dettaglio)
+            raise MarcaError("rinnovo_non_valido", sv.dettaglio_rinnovo(dati))
         try:
             return r.value[3], dati.decode("utf-8")
         except UnicodeDecodeError:
@@ -631,9 +631,15 @@ def rinnova(cartella: str, token: bytes, radici, adesso: Optional[int] = None) -
     document verifies (verifica_rinnovo); refused = MarcaError and the folder as it was."""
     firma, testo = _rinnovo_di(cartella)
     nuovo = _link(testo, token).encode("ascii")
+    if len(nuovo) > cbor.MAX_BYTES:            # what verify reads (_leggi_file): never write what it then refuses
+        raise MarcaError("rinnovo_non_valido", "%s: larger than %d bytes" % (RINNOVO, cbor.MAX_BYTES))
     esito = verifica_rinnovo(nuovo, firma, radici, adesso)
     temporaneo = os.path.join(cartella, RINNOVO + ".new")
-    f = open(temporaneo, "xb")                 # FileExistsError: another renewal is being written
+    try:
+        f = open(temporaneo, "xb")             # never through a link or over a file left there
+    except FileExistsError:
+        raise MarcaError("rinnovo_non_valido", "%s.new exists: another renewal is being written, or one was "
+                         "interrupted (remove it)" % RINNOVO) from None
     try:
         with f:
             f.write(nuovo)
@@ -648,7 +654,8 @@ def descrivi_rinnovo(r) -> str:
     """One line for the dict of verifica_rinnovo, None = no renewal."""
     if r is None:
         return ""
-    giorno = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # noqa: E731
+    giorno = lambda t: (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=t)).strftime(   # noqa: E731
+        "%Y-%m-%dT%H:%M:%SZ")                  # not fromtimestamp: Windows stops at the year 3000
     return "; renewal of %d links holds: upper bound %s, last stamp %s, %s%s" % (
         r["links"], giorno(r["not_after"]), giorno(r["last_stamp"]),
         "no end year in the registry" if r["renew_by"] is None else "renew by the end of %d" % r["renew_by"],

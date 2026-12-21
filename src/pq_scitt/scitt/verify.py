@@ -347,6 +347,13 @@ def _leggi_file(cartella: str, nome: str):
             os.close(fd)
 
 
+def dettaglio_rinnovo(e: "Esito") -> str:
+    """The detail of a renewal.json that _leggi_file refused: its own, and the bound when it is too large."""
+    if e.motivo == "cbor_troppo_lungo":
+        return "%s: larger than %d bytes" % (e.dettaglio, cbor.MAX_BYTES)
+    return e.dettaglio
+
+
 def _politica_v2(p: dict, alg_statement: int, chiave_ts, chiave_politica):
     """Amendment 9b: closed shape of the /2 policy. Returns {kid: (dal, fino)} and the set of revoked kids.
     The anchors (shape, kid, iss) are then checked by the common loop. Out of shape = ValueError."""
@@ -539,7 +546,7 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
             return Esito(False, "rinnovo_non_valido", timestamp.RINNOVO + " without a token verified with --tsa-ca")
         dati = _leggi_file(cartella, timestamp.RINNOVO)
         if isinstance(dati, Esito):
-            return Esito(False, "rinnovo_non_valido", dati.dettaglio)
+            return Esito(False, "rinnovo_non_valido", dettaglio_rinnovo(dati))
         try:
             rinnovo = timestamp.verifica_rinnovo(dati, e0.campi["ts_firma"], radici_tsa, adesso)
         except timestamp.MarcaError as e:
