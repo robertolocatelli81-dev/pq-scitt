@@ -75,10 +75,10 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
   `test_verify_ledger.py` 3/3. Skipped: 1 with `slh-dsa` (a test that needs `liboqs-python`), 12 without it (11 more
   tests need `slh-dsa`); on Windows 1 more, `test_descrittore_zero_chiuso_dopo_rifiuto` (no equivalent: no FIFO inside a
   folder, and a directory cannot be opened as a file). The real backends ran in every job (`PQ_REQUIRE_KMS=1`: a
-  missing service fails it): SoftHSM2 through OpenSC's `pkcs11-tool` and a Transit server, the official OpenBao 2.7.3
+  missing service fails it): SoftHSM2 through OpenSC's `pkcs11-tool` and a Transit server, the official OpenBao 2.7.4
   binary (MPL-2.0; HashiCorp Vault is BUSL-1.1 since 1.15). Versions: Ubuntu packages SoftHSM2 2.6.1-2.2ubuntu3 and
   OpenSC 0.25.0~rc1-1ubuntu0.2 (pinned); Homebrew SoftHSM2 2.7.0 and OpenSC 0.27.1 (Homebrew installs the current
-  formula, no version pin; the job prints it); on Windows SoftHSM2 2.7.0 built from its commit 13e6e86b and the OpenSC
+  formula, no version pin; the job prints it); on Windows SoftHSM2 2.7.0 built from its commit ad79831a and the OpenSC
   0.27.1 MSI (sha256 checked); OpenBao by sha256 from its GPG-signed checksums. On Windows the tests use the system's
   own means: named pipes instead of FIFOs, the NUL device, ACLs instead of file modes, Git Bash's `sh`.
 - **Conformance measurements** that can be repeated from this repository (run from `tests/`, package installed):

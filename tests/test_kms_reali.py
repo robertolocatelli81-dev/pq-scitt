@@ -41,8 +41,8 @@ MODULO = os.environ.get("PQ_SOFTHSM_MODULE") or next((m for m in _MODULI if os.p
 # 0.1.1: OpenBao (MPL-2.0, API of Vault Transit) instead of HashiCorp Vault, BUSL-1.1 since 1.15 (LICENSE of
 # hashicorp/vault read on 2026-11-24); image pinned by the digest of its index. PQ_VAULT_IMAGE overrides it (a Vault
 # image works the same: the tests were first measured with Vault 1.20).
-IMMAGINE = os.environ.get("PQ_VAULT_IMAGE") or (     # OpenBao 2.7.3, digest of the multi-platform index
-    "ghcr.io/openbao/openbao@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9")
+IMMAGINE = os.environ.get("PQ_VAULT_IMAGE") or (     # OpenBao 2.7.4, digest of the multi-platform index
+    "ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908")
 CONTENITORE = os.environ.get("PQ_CONTAINER") or ("podman" if shutil.which("podman") else "docker")
 HSM_C_E = bool(shutil.which("pkcs11-tool")) and os.path.exists(MODULO)
 

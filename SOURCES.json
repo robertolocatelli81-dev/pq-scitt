@@ -19,21 +19,21 @@
       "id": "softhsm2",
       "kind": "github-commit",
       "ref": "softhsm/SoftHSMv2@main",
-      "pinned": "13e6e86b83748fef74046dbf0c91f664b7acc1c3",
+      "pinned": "ad79831aee06c4c6bde13c3f14d9cc6c4913281f",
       "why": "SoftHSM2 built for the Windows HSM tests (commit pinned in the CI)"
     },
     {
       "id": "openbao",
       "kind": "github-release",
       "ref": "openbao/openbao",
-      "pinned": "v2.7.3",
+      "pinned": "v2.7.4",
       "why": "the Transit server of the KMS tests (binary pinned in the CI)"
     },
     {
       "id": "omega-nucleo-fonti",
       "kind": "github-commit",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
-      "pinned": "58268c0b80fc66f3bd18c433619b5de7e36a5261",
+      "pinned": "7f2abea28a98e2c5972e202340a13456ccaf144d",
       "why": "this check itself (.github/workflows/sources-drift.yml checks out fonti.py at this commit)"
     }
   ]
