@@ -143,10 +143,15 @@ def controlla_import(percorso, testo, nudi, qualificati, nomi_pacchetto, difetti
         if isinstance(n, ast.Import):
             nomi = [a.name for a in n.names]
         elif isinstance(n, ast.ImportFrom):
-            if n.level:
-                difetti.append(f"relative_import {percorso}:{n.lineno}")
-                continue
-            if n.module in nomi_pacchetto:
+            if n.level:   # resolved against the file's package, then checked as the absolute name (the core's copy uses them)
+                parti = percorso[len(SRC):-3].split("/") if percorso.startswith(SRC) else []
+                base = parti[:-1][:len(parti) - n.level] if len(parti) >= n.level + 1 else None
+                if not base:
+                    difetti.append(f"relative_import {percorso}:{n.lineno}")
+                    continue
+                modulo = ".".join(base + ([n.module] if n.module else []))
+                nomi = [modulo + "." + a.name for a in n.names] if modulo in nomi_pacchetto or not n.module else [modulo]
+            elif n.module in nomi_pacchetto:
                 nomi = [n.module + "." + a.name for a in n.names]
             else:
                 nomi = [n.module]

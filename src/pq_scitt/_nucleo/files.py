@@ -13,6 +13,7 @@ again, at most 64 times; any other OSError is raised at once."""
 import errno
 import os
 import secrets
+import stat
 import tempfile
 from typing import Optional, Tuple
 
@@ -55,8 +56,11 @@ def _set_dacl(path: str, sddl: str) -> None:
     import subprocess
     from ctypes import wintypes
     sysdir = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
-    who = subprocess.run([os.path.join(sysdir, "whoami.exe"), "/user", "/fo", "csv", "/nh"], capture_output=True,
-                         timeout=60)
+    try:
+        who = subprocess.run([os.path.join(sysdir, "whoami.exe"), "/user", "/fo", "csv", "/nh"], capture_output=True,
+                             timeout=60)
+    except subprocess.TimeoutExpired as e:   # not an OSError: the promise above would not hold
+        raise OSError("cannot read the SID of this user (whoami did not answer in 60 s)") from e
     sid = re.findall(rb'"(S-1-[0-9-]+)"', who.stdout)
     if who.returncode != 0 or len(sid) != 1:
         raise OSError("cannot read the SID of this user (whoami exit %d)" % who.returncode)
@@ -140,3 +144,55 @@ def private_tmpdir(prefix: str, base: Optional[str] = None) -> str:
                 raise
         return path
     raise FileExistsError(errno.EEXIST, "%d random names in a row already taken" % TRIES, base)
+
+
+class ReadRefused(ValueError):
+    """read_regular: the path is not a regular file, is over the limit, or changed while it was read."""
+
+
+def read_regular(path: str, limit: int) -> bytes:
+    """The bytes of a regular file of at most `limit` bytes; a FIFO, a device or a folder is refused (ReadRefused).
+
+    From rigorous-levels' prototype of 2026-12-19 (`record._read_file`, same author): a FIFO without a writer blocked
+    os.open for ever. The file is opened without blocking and its type is read from the open descriptor (fstat), so a
+    path swapped after a check cannot be the one read (a symbolic link is followed); O_NOCTTY: a terminal named by
+    the path does not become the controlling terminal of the caller. At most one byte past the smaller of `limit` and
+    the size fstat gives is read; a file whose size or modification time differs after the read, or that gave more or
+    fewer bytes than its size, is refused. The bytes are read twice and a file whose two readings differ is refused:
+    a rewrite in place that keeps the size and falls in the same tick of the file system's clock as the write before it
+    moves neither size nor time. Two readings that agree are not a lock: a writer can still fall between them.
+
+    `limit` is an int >= 0, checked before the file is opened (TypeError, ValueError): with NaN every comparison
+    below is false and no size was refused, with -2 read() was asked for the whole file."""
+    if type(limit) is not int:
+        raise TypeError("limit: an int, not %s" % type(limit).__name__)
+    if limit < 0:
+        raise ValueError("limit: %d is negative" % limit)
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+                     | getattr(os, "O_BINARY", 0))
+    except PermissionError:
+        if os.path.isdir(path):   # Windows refuses the open of a folder itself: the same answer as elsewhere
+            raise ReadRefused("%s: not a regular file" % path) from None
+        raise
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ReadRefused("%s: not a regular file" % path)
+        f = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with f:
+        data = f.read(min(st.st_size, limit) + 1)
+        f.seek(0)
+        same = f.read(len(data)) == data   # a rewrite in place within one tick of the clock moves no time
+        after = os.fstat(f.fileno())
+    # grown, shortened or rewritten (as far as size and modification time show) while read: what was read may be a
+    # part of it (the prototype saw only growth)
+    if not same or len(data) > st.st_size or (after.st_size, after.st_mtime_ns) != (st.st_size, st.st_mtime_ns) or \
+            (len(data) < st.st_size and len(data) <= limit):
+        raise ReadRefused("%s: changed while being read" % path)
+    if len(data) > limit:
+        raise ReadRefused("%s: over %d bytes" % (path, limit))
+    return data

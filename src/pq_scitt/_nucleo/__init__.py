@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Roberto Locatelli
 """The common core of Roberto Locatelli's works, vendored into each of them by nucleo_sync.py.
 
-Each module stands alone (standard library only, no import between them), so a copy works as a package of its own
-(`<pkg>/_nucleo/`) inside any work, without a new dependency."""
+Standard library only; a module imports at most another of this folder, by a relative name: a copy works as a
+package of its own (`<pkg>/_nucleo/`) inside any work, without a new dependency."""
 
-__version__ = "0.2.0"
+__version__ = "0.7.0"
