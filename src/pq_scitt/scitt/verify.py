@@ -442,8 +442,12 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
     dati0 = _leggi_file(cartella, nomi[0])
     if isinstance(dati0, Esito):
         return dati0
+    # with a renewal.json, the token of the receipt is judged here on its own day and below, as link 0 of the renewal,
+    # on the day of link 1 (rule 6, docs/TIMESTAMP.md 11); when link 0 is another token, on the day of adesso
+    rinnovato = radici_tsa is not None and os.path.lexists(os.path.join(cartella, timestamp.RINNOVO))
     e0 = verifica_transparent_statement(dati0, alg_statement=chiave_politica[0], alg_receipt=alg_receipt,
-                                        chiavi_issuer=pol, chiavi_ts=ts, radici_tsa=radici_tsa, adesso=adesso)
+                                        chiavi_issuer=pol, chiavi_ts=ts, radici_tsa=radici_tsa,
+                                        adesso=timestamp.GIORNO_DEL_TOKEN if rinnovato else adesso)
     if not e0.ok:
         return e0
     if e0.campi["cty"] != sx.CTY_POLITICA or e0.campi["indice"] != 0:
@@ -551,6 +555,9 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
             return Esito(False, "rinnovo_non_valido", dettaglio_rinnovo(dati))
         try:
             rinnovo = timestamp.verifica_rinnovo(dati, e0.campi["ts_firma"], radici_tsa, adesso)
+            token = _sign1(_sign1(dati0, "statement")[2][sx.H_RECEIPTS][0], "receipt")[2][sx.H_CTT]
+            if timestamp.anello_0(dati) != token:
+                timestamp.verifica_token(token, e0.campi["ts_firma"], radici_tsa, adesso)
         except timestamp.MarcaError as e:
             return Esito(False, e.motivo, e.dettaglio)
     return Esito(True, campi={"tree_size": n, "radice": radice.hex(), "sub": e0.campi["sub"], "profilo": p["profilo"],

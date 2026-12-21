@@ -4,7 +4,7 @@
 
 Measured (audit 07/11, §0): with key = neutral point, R = neutral, S = 0, the `cryptography` library accepts ANY
 message; it also accepts keys of order 2 and non-canonical keys. RFC 8032 §5.1.7 leaves the equation open: the checks
-must be done first. Uses `pq_scitt/_nucleo/ed25519_order.py` (omega-nucleo-comune 0.7.0).
+must be done first. Uses `pq_scitt/_nucleo/ed25519_order.py` (omega-nucleo-comune 0.8.0).
 
 Cost: one scalar multiplication by L per key (pure Python, public values); keys already seen are cached.
 Results: None if fine, otherwise key_not_decodable, small_order_key, mixed_order_key, r_not_decodable, small_order_r.

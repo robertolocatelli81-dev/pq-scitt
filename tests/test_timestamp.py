@@ -689,6 +689,56 @@ class TestKeyDays(Base):
                          ("rinnovo_non_valido", "bad_stamp: links[0]"))
 
 
+    def test_renewed_folder_judges_link_0_on_the_day_of_link_1(self):
+        """a folder whose receipt token rests on RSA-2048 (2026), renewed on 2028-06-01 by a P-256 path: verify in 2030
+        takes it; without the renewal, or with a renewal whose link 0 is another token, the receipt token is judged on
+        the day of adesso"""
+        ca2 = T.certificato("root rsa", ca=True, chiave=self.chiave(2048))
+        tsa2 = T.certificato("tsa rsa", ca2)
+        radici = tm.carica_radici(T.pem(ca2[1], self.ca[1]))
+        c = self.esporta()
+        tm.allega(c, self.marca(c, IAT, tsa=tsa2, certi=[], h="sha512"), self.p("m"), radici_tsa=radici, **self.arg)
+        dati = cbor.dumps(self.firma0(self.p("m")))
+
+        def link(quando):
+            testo = tm._rinnovo_di(self.p("m"))[1]
+            imprint = longterm.next_imprint(testo, longterm.digest_of_bytes(dati), "sha512")
+            return T.token(T.tstinfo(imprint, quando, "sha512"), self.tsa, [self.inter[1]], h="sha512")
+
+        def cartella(adesso):
+            e = sv.verifica_cartella(self.p("m"), radici_tsa=radici, adesso=adesso, **self.arg)
+            return e.campi["rinnovo"]["links"] if e.ok else (e.motivo, e.dettaglio[:40])
+
+        r = cartella(_giorno(2030, 6, 1))                                             # not renewed
+        self.assertEqual(r, ("marca_non_valida", ("issuer certificate %x: key not admitted" % ca2[1].serial_number)[:40]))
+        tm.rinnova(self.p("m"), link(_giorno(2028, 6, 1)), radici, _giorno(2028, 7, 1))
+        self.assertEqual(cartella(_giorno(2030, 6, 1)), 2)
+        self.assertEqual(cartella(ULTIMO_2048), 2)
+        # link 0 another token (P-256) over the same signature: the receipt token is judged on the day of adesso
+        altro = T.token(T.tstinfo(tm.impronta(self.firma0(self.p("m")), "sha512"), IAT), self.tsa, [self.inter[1]],
+                        h="sha512")
+        with open(os.path.join(self.p("m"), tm.RINNOVO), "wb") as f:
+            f.write(tm._link(None, altro).encode("ascii"))
+        self.assertEqual(cartella(ULTIMO_2048), 1)
+        self.assertEqual(cartella(PRIMO_SENZA)[0], "marca_non_valida")
+
+    def test_controlla_marca_on_the_token_s_own_day(self):
+        radici, rsa2048, _ = self.due_percorsi()
+        for quando, atteso in ((_giorno(2028, 6, 1), True), (_giorno(2029, 6, 1), False)):
+            with self.subTest(quando=quando):
+                imprint = tm.impronta(self.FIRMA, "sha512")
+                tok = self.token(rsa2048[0], rsa2048[1], quando, imprint)
+                self.assertEqual(tm.controlla_marca(radici)("rfc3161", tok, "sha512", imprint) is not None, atteso)
+
+    def test_the_day_of_a_fraction_of_a_second(self):
+        """genTime 2028-12-31T23:59:59.5Z: the day is 2028-12-31 (floor), RSA-2048 still admitted"""
+        radici, rsa2048, _ = self.due_percorsi()
+        imprint = tm.impronta(self.FIRMA, "sha512")
+        tok = T.token(T.tstinfo(imprint, IAT, tempo=b"20281231235959.5Z"), rsa2048[0], rsa2048[1], h="sha512")
+        self.assertIsNotNone(tm.controlla_marca(radici)("rfc3161", tok, "sha512", imprint))
+        tok = T.token(T.tstinfo(imprint, IAT, tempo=b"20290101000000Z"), rsa2048[0], rsa2048[1], h="sha512")
+        self.assertIsNone(tm.controlla_marca(radici)("rfc3161", tok, "sha512", imprint))
+
 
 @unittest.skipUnless(shutil.which("openssl"), "no openssl on PATH")
 class TestOpenssl(Base):

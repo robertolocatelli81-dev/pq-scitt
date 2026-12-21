@@ -482,10 +482,14 @@ def _firma_tsa(firmatario, oid: str, hash_attributi: str, firma: bytes, dati: by
         raise _no("the TSA's key cannot be read (%s)" % type(e).__name__) from None
 
 
+GIORNO_DEL_TOKEN = object()   # adesso for verify.verifica_cartella: a renewal judges the keys of its link 0
+
+
 def verifica_token(token: bytes, firma: bytes, radici, adesso: Optional[int] = None) -> Marca:
     """The token stamps `firma` (the raw COSE signature) and comes from a TSA under `radici` (rules 2 and 6); the keys
-    of its path are judged on the day of `adesso` (seconds; default: the clock)."""
-    giorno = _giorno(int(time.time()) if adesso is None else adesso)
+    of its path are judged on the day of `adesso` (seconds; default: the clock; GIORNO_DEL_TOKEN: the token's own day,
+    only where a renewal whose link 0 is this token judges it on the day of its link 1)."""
+    giorno = None if adesso is GIORNO_DEL_TOKEN else _giorno(int(time.time()) if adesso is None else adesso)
     return _verifica(token, lambda nome: impronta(firma, nome), radici, giorno)[0]
 
 
@@ -650,6 +654,11 @@ def verifica_rinnovo(dati: bytes, firma: bytes, radici, adesso: Optional[int] = 
         anno = (date.fromisoformat(fine) - timedelta(days=1)).year
         r["renew_by"] = anno if r["renew_by"] is None else min(r["renew_by"], anno)
     return r
+
+
+def anello_0(dati: bytes) -> bytes:
+    """The token of link 0 of the renewal document `dati`, already verified by verifica_rinnovo."""
+    return longterm._links(dati.decode("utf-8"), longterm.DEFAULT)[0][2]
 
 
 def _rinnovo_di(cartella: str):

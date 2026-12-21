@@ -17,11 +17,12 @@
   exponent (odd, 2^16 < e < 2^256: e = 3 was accepted). The day is the day of the check; for a renewal, the keys of
   link n are judged on the day of T of link n+1 (`renewed_too_late: links[n]`) and those of the last link on the day
   of the check (`expired: links[n]`), and `renew_by` is no later than the last year in which every key of the last
-  link's path is admitted. An issuer whose key is not admitted on that day is skipped when the path is built.
+  link's path is admitted. In `verifica_cartella` with a `renewal.json`, the token of the receipt, when it is link 0,
+  is judged as link 0 (on the day of link 1); another token at link 0 leaves it judged on the day of the check. An issuer whose key is not admitted on that day is skipped when the path is built.
   `verifica_token(token, firma, radici, adesso=None)` and `verifica_transparent_statement(..., adesso=None)` take the
-  time of the check (seconds; default: the clock); calls without it work as before. Rules: `docs/TIMESTAMP.md`, 6 and 11;
-  tests: `TestKeyDays` in `tests/test_timestamp.py` (10). All 10 fail on 6946386; with `verifica_token` there given an
-  `adesso` it ignores, 8 fail and 2 pass (RSA of 3072 bits on every day, RSA of 1024 bits refused also on 2019-09-30,
+  time of the check (seconds; default: the clock); calls without it keep working and judge on the day of the clock. Rules: `docs/TIMESTAMP.md`, 6 and 11;
+  tests: `TestKeyDays` in `tests/test_timestamp.py` (13). All 13 fail on 6946386; with `verifica_token` there given an
+  `adesso` it ignores, 11 fail and 2 pass (RSA of 3072 bits on every day, RSA of 1024 bits refused also on 2019-09-30,
   a day the core alone admits it: pq-scitt keeps 2048 bits or more).
 - New: the renewal of the time-stamp of an export. `pq-scitt timestamp renew-request` writes the request for the next
   link (SHA-384 or SHA-512), `pq-scitt timestamp renew-attach` adds the TSA's token to `renewal.json` in the folder of

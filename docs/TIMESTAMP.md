@@ -85,7 +85,8 @@ copied unchanged.
     (for example ECDSA on P-384 with SHA-256, which rule 6 accepts) makes the link fail. Each link must be followed by
     the next one in a year in which none of its algorithms is disallowed (`renewed_too_late`), and the last one must
     not be disallowed now (`expired`). Since 0.4.0 the keys of rule 6 follow the same order: the keys of the path of
-    link n are judged on the day of T of link n+1 (`renewed_too_late: links[n]` when one is not admitted then), those
+    link n are judged on the day of T of link n+1 (`renewed_too_late: links[n]` when one is not admitted then; the
+    token of the receipt, when it is link 0, is judged so and not on the day of the check), those
     of the last link on the day of the check (`expired: links[n]`). A path of RSA of 2048 bits is thus renewed by
     2028-12-31 at the latest, and the year by which to renew is never later than the last year in which every key of
     the last link's path is admitted (2028 for RSA of 2048 bits). The output adds the number of links, the upper bound (T of link 0), the time of
