@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from datetime import datetime, timezone
 from fractions import Fraction
 from typing import List, NamedTuple, Optional
@@ -25,6 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import ExtensionOID, NameOID
 
+from pq_scitt._nucleo import longterm
 from pq_scitt.scitt import cbor
 
 MAX_TOKEN = 1 << 20
@@ -46,7 +48,8 @@ RE_GENTIME = re.compile(r"(\d{14})(?:\.(\d*[1-9]))?Z", re.ASCII)
 
 
 class MarcaError(ValueError):
-    """motivo: marca_fuori_forma, marca_impronta or marca_non_valida (pq_scitt.scitt.verify.MOTIVI)."""
+    """motivo: marca_fuori_forma, marca_impronta, marca_non_valida, marca_assente or rinnovo_non_valido
+    (pq_scitt.scitt.verify.MOTIVI)."""
 
     def __init__(self, motivo: str, dettaglio: str):
         super().__init__(dettaglio)
@@ -194,9 +197,13 @@ def impronta(firma: bytes, nome: str) -> bytes:
 def richiesta(firma: bytes) -> bytes:
     """TimeStampReq (RFC 3161 §2.4.1): version 1, SHA-512 imprint, certReq TRUE. No nonce: the imprint is over a
     signature made for this export, so an old reply to it is still a true statement about it."""
-    sha512 = _tlv(0x30, bytes.fromhex("0609608648016503040203") + b"\x05\x00")
-    return _tlv(0x30, _tlv(0x02, b"\x01") + _tlv(0x30, sha512 + _tlv(0x04, impronta(firma, "sha512")))
-                + _tlv(0x01, b"\xff"))
+    return _richiesta("sha512", impronta(firma, "sha512"))
+
+
+def _richiesta(nome: str, digest: bytes) -> bytes:
+    algoritmo = _tlv(0x30, _tlv(0x06, {"sha384": bytes.fromhex("608648016503040202"),
+                                       "sha512": bytes.fromhex("608648016503040203")}[nome]) + b"\x05\x00")
+    return _tlv(0x30, _tlv(0x02, b"\x01") + _tlv(0x30, algoritmo + _tlv(0x04, digest)) + _tlv(0x01, b"\xff"))
 
 
 def token_da_risposta(dati: bytes) -> bytes:
@@ -332,6 +339,7 @@ def _catena(firmatario, certi, radici, quando: Fraction) -> None:
     defect met. Each certificate is tried once: made-up cross-signatures cannot multiply the work."""
     ancore = {c.public_bytes(Encoding.DER) for c in radici}
     difetti: List[str] = []
+    percorso = []                     # (certificate, its issuer), from the signer's up to the one the anchor signed
     visti = {firmatario.public_bytes(Encoding.DER)}
 
     def sale(c, sotto: int) -> bool:
@@ -357,11 +365,24 @@ def _catena(firmatario, certi, radici, quando: Fraction) -> None:
                 continue
             visti.add(der)
             if sale(e, sotto + 1):
+                percorso.append((c, e))
                 return True
         return False
 
     if not sale(firmatario, 0):
         raise _no(difetti[0] if difetti else "no chain from the signer's certificate to a trust anchor")
+    return percorso
+
+
+def _nome_firma(oid: str, pub, h: Optional[str] = None) -> Optional[str]:
+    """The name of a signature in the registry of omega-nucleo-comune (JOSE names), or None when it has none:
+    RSA of 2048 bits or more with the hash of `oid` (or `h`, for rsaEncryption); ECDSA only on the curve of its hash."""
+    if oid in FIRMA_RSA and isinstance(pub, rsa.RSAPublicKey) and pub.key_size >= 2048:
+        return {"sha256": "RS256", "sha384": "RS384", "sha512": "RS512"}.get(FIRMA_RSA[oid] or h)
+    if oid in FIRMA_EC and isinstance(pub, ec.EllipticCurvePublicKey):
+        return {("sha256", "secp256r1"): "ES256", ("sha384", "secp384r1"): "ES384",
+                ("sha512", "secp521r1"): "ES512"}.get((FIRMA_EC[oid], pub.curve.name))
+    return None
 
 
 # ------------------------------------------------------------------ token
@@ -428,6 +449,11 @@ def _firma_tsa(firmatario, oid: str, hash_attributi: str, firma: bytes, dati: by
 
 def verifica_token(token: bytes, firma: bytes, radici) -> Marca:
     """The token stamps `firma` (the raw COSE signature) and comes from a TSA under `radici` (rules 2 and 6)."""
+    return _verifica(token, lambda nome: impronta(firma, nome), radici)[0]
+
+
+def _apri(token: bytes):
+    """→ (TSTInfo bytes, digestAlgorithms, certificate nodes, [SignerInfos node]) of a token, read, not verified."""
     f = _seq(_uno(_limite(token), "ContentInfo"), "ContentInfo", 2, 2)
     if _oid(f[0], "contentType") != OID_SIGNED_DATA:
         raise _forma("contentType is not signedData")
@@ -451,8 +477,15 @@ def verifica_token(token: bytes, firma: bytes, radici) -> Marca:
         raise _forma("SignedData.crls: not read by this verifier")
     if len(resto) != 1:
         raise _forma("SignedData: members")
+    return tst, elenco, certi_nodi, resto
+
+
+def _verifica(token: bytes, impronta_di, radici):
+    """→ (Marca, registry names of the token's signature and of every certificate up to the anchor, None for a
+    signature the registry does not name). `impronta_di(hash name)`: the imprint the token must carry."""
+    tst, elenco, certi_nodi, resto = _apri(token)
     nome, atteso, quando, accuratezza, tsa = _tstinfo(tst)
-    if atteso != impronta(firma, nome):
+    if atteso != impronta_di(nome):
         raise MarcaError("marca_impronta", "the token stamps something else (imprint of the receipt's signature)")
 
     if len(certi_nodi) > MAX_CERTIFICATI:
@@ -488,8 +521,8 @@ def verifica_token(token: bytes, firma: bytes, radici) -> Marca:
             hashlib.new(h, tst).digest():
         raise _no("message-digest attribute: the token was changed")
     _ess(attributi, firmatario)
-    _firma_tsa(firmatario, _algoritmo(si[4], "signatureAlgorithm"), h, _ottetti(si[5], "signature"),
-               b"\x31" + si[3].grezzo[1:])            # RFC 5652 §5.4: signed as a SET OF
+    oid_firma = _algoritmo(si[4], "signatureAlgorithm")
+    _firma_tsa(firmatario, oid_firma, h, _ottetti(si[5], "signature"), b"\x31" + si[3].grezzo[1:])   # RFC 5652 §5.4
 
     uso = _estensione(firmatario, ExtensionOID.EXTENDED_KEY_USAGE)
     if uso is None or not uso.critical or [o.dotted_string for o in uso.value] != [OID_EKU_TEMPO]:
@@ -500,10 +533,112 @@ def verifica_token(token: bytes, firma: bytes, radici) -> Marca:
     if tsa is not None and (len(tsa) != 1 or tsa[0].tag != 0xA4
                             or tsa[0].valore != firmatario.subject.public_bytes()):
         raise _no("TSTInfo.tsa is not the signer (RFC 3161 §2.4.2)")
-    _catena(firmatario, certi, list(radici), quando)
+    percorso = _catena(firmatario, certi, list(radici), quando)
     nomi = [str(v.value) for o in (NameOID.ORGANIZATION_NAME, NameOID.COMMON_NAME)
             for v in firmatario.subject.get_attributes_for_oid(o)]
-    return Marca(quando, accuratezza, nome, ", ".join(nomi))
+    algoritmi = [_nome_firma(oid_firma, firmatario.public_key(), h)] + [
+        _nome_firma(c.signature_algorithm_oid.dotted_string, e.public_key()) for c, e in percorso]
+    return Marca(quando, accuratezza, nome, ", ".join(nomi)), algoritmi
+
+
+# ------------------------------------------------------------------ renewal (omega-renewal/1 of omega-nucleo-comune)
+
+RINNOVO = "renewal.json"
+KIND = "rfc3161"
+
+
+def controlla_marca(radici):
+    """The `check_stamp` of longterm.verify_renewal: a token of a TSA under `radici` over `imprint` with the hash of
+    its link → (T of rule 7, registry names of its signatures), or None when it does not hold or a name is missing.
+    `radici`: a list (carica_radici)."""
+
+    def check_stamp(kind, token, nome, imprint):
+        if kind != KIND:
+            return None
+        try:
+            m, algoritmi = _verifica(token, lambda h: imprint if h == nome else None, radici)
+        except MarcaError:
+            return None
+        return None if None in algoritmi else (m.entro, tuple(algoritmi))
+    return check_stamp
+
+
+def verifica_rinnovo(dati: bytes, firma: bytes, radici, adesso: Optional[int] = None) -> dict:
+    """The renewal document `dati` over `firma` (its link 0 stamps it as rule 2 does), at the time `adesso` (default:
+    the clock) → the dict of longterm.verify_renewal; refused = MarcaError rinnovo_non_valido."""
+    try:
+        return longterm.verify_renewal(dati.decode("utf-8"), longterm.digest_of_bytes(cbor.dumps(firma)),
+                                       controlla_marca(radici), int(time.time()) if adesso is None else adesso)
+    except UnicodeDecodeError:
+        raise MarcaError("rinnovo_non_valido", "json: document") from None
+    except longterm.RenewalRefused as e:
+        raise MarcaError("rinnovo_non_valido", str(e)) from None
+
+
+def _rinnovo_di(cartella: str):
+    """(signature of the receipt of leaf 0, renewal document so far): the folder's renewal.json or, when there is none,
+    a document whose link 0 is the token of the receipt. An export with no token = MarcaError marca_assente."""
+    from pq_scitt.scitt import export as sx, verify as sv
+    r = _foglia_0(cartella)[1]
+    if os.path.lexists(os.path.join(cartella, RINNOVO)):
+        dati = sv._leggi_file(cartella, RINNOVO)
+        if isinstance(dati, sv.Esito):
+            raise MarcaError("rinnovo_non_valido", dati.dettaglio)
+        try:
+            return r.value[3], dati.decode("utf-8")
+        except UnicodeDecodeError:
+            raise MarcaError("rinnovo_non_valido", "json: document") from None
+    if sx.H_CTT not in r.value[1]:
+        raise MarcaError("marca_assente", "the receipt of leaf 0 carries no time-stamp token to renew")
+    token = r.value[1][sx.H_CTT]
+    return r.value[3], _link(None, token)
+
+
+def _link(testo, token) -> str:
+    """The document with one more link: the token's own hash, kind rfc3161. A token that is not bytes: _apri refuses."""
+    try:
+        return longterm.append_link(testo, _tstinfo(_apri(token)[0])[0], KIND, token)
+    except longterm.RenewalRefused as e:
+        raise MarcaError("rinnovo_non_valido", str(e)) from None
+
+
+def richiesta_rinnovo(cartella: str, nome: str = "sha512") -> bytes:
+    """TimeStampReq over the next link of the export's renewal (longterm.next_imprint, `nome` sha384 or sha512)."""
+    firma, testo = _rinnovo_di(cartella)
+    try:
+        digest = longterm.next_imprint(testo, longterm.digest_of_bytes(cbor.dumps(firma)), nome)
+    except longterm.RenewalRefused as e:
+        raise MarcaError("rinnovo_non_valido", str(e)) from None
+    return _richiesta(nome, digest)
+
+
+def rinnova(cartella: str, token: bytes, radici, adesso: Optional[int] = None) -> dict:
+    """Adds `token` as the next link of the export's renewal and writes renewal.json in the folder, only if the whole
+    document verifies (verifica_rinnovo); refused = MarcaError and the folder as it was."""
+    firma, testo = _rinnovo_di(cartella)
+    nuovo = _link(testo, token).encode("ascii")
+    esito = verifica_rinnovo(nuovo, firma, radici, adesso)
+    temporaneo = os.path.join(cartella, RINNOVO + ".new")
+    f = open(temporaneo, "xb")                 # FileExistsError: another renewal is being written
+    try:
+        with f:
+            f.write(nuovo)
+        os.replace(temporaneo, os.path.join(cartella, RINNOVO))
+    except BaseException:
+        os.unlink(temporaneo)
+        raise
+    return esito
+
+
+def descrivi_rinnovo(r) -> str:
+    """One line for the dict of verifica_rinnovo, None = no renewal."""
+    if r is None:
+        return ""
+    giorno = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # noqa: E731
+    return "; renewal of %d links holds: upper bound %s, last stamp %s, %s%s" % (
+        r["links"], giorno(r["not_after"]), giorno(r["last_stamp"]),
+        "no end year in the registry" if r["renew_by"] is None else "renew by the end of %d" % r["renew_by"],
+        ", deprecated now: " + " ".join(r["deprecated"]) if r["deprecated"] else "")
 
 
 # ------------------------------------------------------------------ command line
@@ -571,13 +706,32 @@ def _main(argv=None) -> int:
     q.add_argument("--alg", type=int, required=True, choices=sx.ALG_AMMESSI)
     q.add_argument("--ts-pub", required=True)
     q.add_argument("--politica-pub", required=True)
+    q = s.add_parser("renew-request", help="write the request for the next link of the renewal (%s)" % RINNOVO)
+    q.add_argument("cartella", help="a stamped export")
+    q.add_argument("richiesta", help="NEW file, DER")
+    q.add_argument("--hash", choices=("sha384", "sha512"), default="sha512")
+    q = s.add_parser("renew-attach", help="check the reply and add it to %s in the export's folder" % RINNOVO)
+    q.add_argument("cartella")
+    q.add_argument("risposta", help="the TSA's reply (TimeStampResp, DER)")
+    q.add_argument("--tsa-ca", required=True, metavar="PEM", help="trust anchors of every link")   # classe-ok: C19 leggi_radici reads it first (exit 2)
     a = p.parse_args(argv)
     try:
-        if a.comando == "request":
-            dati = richiesta(_foglia_0(a.cartella)[1].value[3])
+        if a.comando in ("request", "renew-request"):
+            if a.comando == "request":
+                dati, cosa = richiesta(_foglia_0(a.cartella)[1].value[3]), "SHA-512 imprint of the signature of the receipt of leaf 0"
+            else:
+                dati, cosa = richiesta_rinnovo(a.cartella, a.hash), "%s imprint of the next link of the renewal" % a.hash
             with open(a.richiesta, "xb") as f:
                 f.write(dati)
-            sx.stampa("request written: %s (SHA-512 imprint of the signature of the receipt of leaf 0)" % a.richiesta)
+            sx.stampa("request written: %s (%s)" % (a.richiesta, cosa))
+            return 0
+        if a.comando == "renew-attach":
+            radici = sv.leggi_radici(a.tsa_ca)
+            risposta = sv._leggi_file(os.path.dirname(a.risposta) or ".", os.path.basename(a.risposta))
+            if isinstance(risposta, sv.Esito):
+                raise _forma(risposta.dettaglio)
+            r = rinnova(a.cartella, token_da_risposta(risposta), radici)
+            sx.stampa("%s written in %s%s" % (RINNOVO, a.cartella, descrivi_rinnovo(r)))
             return 0
         ts, pol = bytes.fromhex(a.ts_pub), bytes.fromhex(a.politica_pub)
         radici = sv.leggi_radici(a.tsa_ca)

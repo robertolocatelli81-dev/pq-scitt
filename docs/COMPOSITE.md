@@ -1,6 +1,6 @@
-# Composite signature ML-DSA-65 + ECDSA P-384: rules (prototype, table of algorithms version 1)
+# Composite signature ML-DSA-65 + ECDSA P-384: rules (0.4.0, table of algorithms version 1)
 
-Status: prototype on the branch `prototipo-composita-20261218`, not released. Sources read on 2026-12-18.
+Status: in pq-scitt 0.4.0. Sources read on 2026-12-18.
 
 ## Why
 
@@ -46,7 +46,7 @@ two signatures computed over the same data, in CAdES, XAdES and PAdES, not about
    | 1 | -19 | Ed25519 (RFC 9864) | 0.1.0 |
    | 1 | -8 | EdDSA, here Ed25519 only (RFC 9053; deprecated by RFC 9864) | 0.1.0 |
    | 1 | -49 | ML-DSA-65, empty context (RFC 9964) | 0.1.0 |
-   | 1 | -65556 | rule 1 and rule 2 of this document | this prototype |
+   | 1 | -65556 | rule 1 and rule 2 of this document | 0.4.0 |
 
    An entry is never changed or removed. An export under `omega-scitt/1` or `omega-scitt/2` that carries -65556 means
    rule 1 for as long as these profiles are read.
@@ -80,5 +80,6 @@ of the other algorithms); an ECDSA part with high `s` (`firma_composita_s_alta`)
 - The time-stamp of an export (docs/TIMESTAMP.md) is an RFC 3161 token signed with RSA or ECDSA: by the schedule of
   NIST IR 8547 it is not a proof after 2035 unless it is renewed before. The renewal (a new token over the data and
   the earlier tokens, after RFC 4998 §5.2) is the rule "A window of time and its renewal" of omega-nucleo-comune
-  0.6.0, a prototype not released on 2026-12-18. pq-scitt takes it when that version is released: not in this branch.
+  (rule of 0.6.0, copied here with 0.7.0): since pq-scitt 0.4.0, `pq-scitt timestamp renew-request | renew-attach`
+  and `renewal.json` (docs/TIMESTAMP.md, "Renewal").
 - `kid` is the first 16 bytes of SHA-256 of the public key, as for the other algorithms.

@@ -1,4 +1,4 @@
-# Time-stamp of an export: rules (0.3.0)
+# Time-stamp of an export: rules (0.3.0; renewal 0.4.0)
 
 An export says when it was signed (`iat`) on the signer's word. With a time-stamp token of a third party (RFC 3161), put
 in the export as RFC 9921 says, the verifier knows a time at which the signatures already existed.
@@ -50,3 +50,35 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
 This package contacts no TSA: `timestamp request` writes the request, the user sends it, `timestamp attach` checks the
 reply and writes a new folder with the files of the export: an entry that is not a regular file of at most 4 MiB (a
 folder, a pipe, a link to a device) is a refusal, and nothing is left behind.
+
+## Renewal (0.4.0)
+
+The token's signature is RSA or ECDSA, disallowed after 2035 by NIST IR 8547. A renewal adds, before that, a new
+token over the data and every earlier token: the rule "A window of time and its renewal" of omega-nucleo-comune
+(format `omega-renewal/1`, after RFC 4998 §5.2 in the form that hashes the data again, and §5.3 step 2; RFC 4998 is a
+Proposed Standard of August 2007, read on rfc-editor.org on 2026-12-21). Its code is `pq_scitt/_nucleo/longterm.py`,
+copied unchanged.
+
+9. The document is `renewal.json` in the folder of the export, strict JSON of that format. Its data is the CBOR-encoded
+   `signature` field of the receipt of leaf 0 (rule 2): link 0 is a token over it, as the token of the receipt is;
+   each later link stamps H(domain ‖ H(data) ‖ H(every earlier token)) with SHA-384 or SHA-512 (a renewal over
+   SHA-256 is refused). Every link's kind is `rfc3161`.
+10. `timestamp renew-request FOLDER FILE [--hash sha384|sha512]` writes the request for the next link (SHA-512 by
+    default); when the folder has no `renewal.json` yet, link 0 is the token of the receipt. `timestamp renew-attach
+    FOLDER REPLY --tsa-ca PEM` adds the token of the reply as the next link and writes `renewal.json` only if the whole
+    document verifies at the time of the clock; otherwise `rinnovo_non_valido` and the folder is as it was.
+11. `verify --tsa-ca PEM` reads `renewal.json` when it is in the folder, never ignores it, and verifies every link with
+    the same anchors at the time of the clock. A link holds when its token passes rule 6 over its own imprint with the
+    hash of its link; T of rule 7 is its time. The registry of omega-nucleo-comune (`omega-registry/1`) must name every
+    signature of the token and of each certificate up to the anchor: RSA of 2048 bits or more (RS256, RS384, RS512),
+    ECDSA only with the hash of its curve (ES256 on P-256, ES384 on P-384, ES512 on P-521). A signature it cannot name
+    (for example ECDSA on P-384 with SHA-256, which rule 6 accepts) makes the link fail. Each link must be followed by
+    the next one in a year in which none of its algorithms is disallowed (`renewed_too_late`), and the last one must
+    not be disallowed now (`expired`). The output adds the number of links, the upper bound (T of link 0), the time of
+    the last link and the last year by which to renew. Refused: `rinnovo_non_valido` with the reason of
+    omega-nucleo-comune (`bad_stamp: links[1]`, `unknown_key: document`, ...); a `renewal.json` without `--tsa-ca`, or
+    one that is not a regular file, is refused. Without `renewal.json` the verifier does what it did in 0.3.0.
+
+What the renewal does not prove: that the TSA's clock was right, or anything once a link was renewed too late. The
+anchors are the same for every link: a later TSA under another root needs that root in the same PEM file. The
+container is JSON, not the ASN.1 `EvidenceRecord` of RFC 4998: a record of another tool is not read.

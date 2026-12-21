@@ -1,14 +1,18 @@
 """RFC 3161 tokens over an export (docs/TIMESTAMP.md, RFC 9921 CTT). First what must pass, then every rule broken one at
 a time, then every byte of a token changed. The TSA is made on the spot (tests/tsa_locale.py)."""
+import base64
+import calendar
 import contextlib
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -18,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa, rsa  #
 from cryptography.x509.oid import ExtendedKeyUsageOID  # noqa: E402
 
 from pq_scitt import cli  # noqa: E402
+from pq_scitt._nucleo import longterm  # noqa: E402
 from pq_scitt.scitt import cbor, export as sx, timestamp as tm, verify as sv  # noqa: E402
 
 IAT = 1_790_000_000            # 2026-09-21
@@ -634,6 +639,239 @@ class TestCli(Base):
         rc, out = self.lancia("timestamp", "request", self.d, self.p("q2"))
         self.assertEqual((rc, "not a Transparent Statement" in out, os.path.exists(self.p("q2"))), (1, True, False), out)
         self.assertEqual(self.lancia("export", "l", "u", "--nome", "a", "--payload", "chiaro", "--tsa-ca", ca)[0], 2)
+
+
+def _anno(y, mese=6):
+    return calendar.timegm((y, mese, 1, 0, 0, 0))
+
+
+class TestRenewal(Base):
+    """omega-renewal/1 of omega-nucleo-comune over the token of an export: link 0 is the token of the receipt."""
+
+    def setUp(self):
+        super().setUp()
+        c = self.esporta()
+        tm.allega(c, self.marca(c, IAT, accuratezza=1), self.p("m"), radici_tsa=self.radici, **self.arg)
+        self.c = self.p("m")
+        self.dati = cbor.dumps(self.firma0(self.c))
+
+    def link(self, quando, h="sha512", tsa=None, imprint=None, **kw):
+        """A token over the next link of the folder's renewal."""
+        testo = tm._rinnovo_di(self.c)[1]
+        if imprint is None:
+            imprint = longterm.next_imprint(testo, longterm.digest_of_bytes(self.dati), h)
+        kw.setdefault("certi", [self.inter[1]])
+        return T.token(T.tstinfo(imprint, quando, h), tsa or self.tsa, **kw)
+
+    def motivo(self, cartella=None, **kw):
+        kw.setdefault("radici_tsa", self.radici)
+        e = sv.verifica_cartella(cartella or self.c, **self.arg, **kw)
+        return e.campi["rinnovo"] if e.ok else (e.motivo, e.dettaglio)
+
+    def documento(self):
+        with open(os.path.join(self.c, tm.RINNOVO), "rb") as f:
+            return f.read()
+
+    def scrivi_documento(self, dati):
+        with open(os.path.join(self.c, tm.RINNOVO), "wb") as f:
+            f.write(dati)
+
+    def test_two_and_three_links(self):
+        r = tm.rinnova(self.c, self.link(_anno(2030)), self.radici, _anno(2031))
+        self.assertEqual((r["not_after"], r["links"], r["last_stamp"], r["renew_by"]), (IAT + 1, 2, _anno(2030), 2035))
+        r = tm.rinnova(self.c, self.link(_anno(2034), "sha384"), self.radici, _anno(2034, 7))
+        self.assertEqual((r["links"], r["last_stamp"], r["deprecated"]), (3, _anno(2034), ["ES256"]))
+        self.assertEqual(self.motivo(adesso=_anno(2035, 12)), r)
+        self.assertEqual(self.motivo(adesso=_anno(2036, 1))[1], "expired: links[2]")
+        doc = json.loads(self.documento())
+        self.assertEqual([x["hash"] for x in doc["links"]], ["sha512", "sha512", "sha384"])
+        self.assertEqual(base64.b64decode(doc["links"][0]["token"]), tm._foglia_0(self.c)[1].value[1][sx.H_CTT])
+        self.assertFalse(os.path.exists(os.path.join(self.c, tm.RINNOVO + ".new")))
+
+    def test_names_of_the_signatures(self):
+        controlla = tm.controlla_marca(self.radici)
+        imprint = hashlib.sha512(self.dati).digest()
+        rsa_ = T.certificato("rsa", self.inter, chiave=rsa.generate_private_key(65537, 2048))
+        p384 = T.certificato("p384", self.inter, chiave=ec.generate_private_key(ec.SECP384R1()))
+        for nome, tok, atteso in (
+                ("ec", T.token(T.tstinfo(imprint, IAT), self.tsa, [self.inter[1]]), ("ES256",) * 3),
+                ("rsa", T.token(T.tstinfo(imprint, IAT), rsa_, [self.inter[1]], h="sha512"), ("RS512", "ES256", "ES256")),
+                ("P-384 with SHA-256: no name", T.token(T.tstinfo(imprint, IAT), p384, [self.inter[1]]), None),
+                ("other kind", "drand", None)):
+            with self.subTest(nome):
+                kind = "rfc3161"
+                if tok == "drand":       # a token that holds, under a kind that is not rfc3161
+                    kind, tok = tok, T.token(T.tstinfo(imprint, IAT), self.tsa, [self.inter[1]])
+                self.assertIsInstance(tm.verifica_token(tok, self.firma0(self.c), self.radici), tm.Marca)   # rule 6 passes
+                r = controlla(kind, tok, "sha512", imprint)
+                self.assertEqual(r if r is None else r[1], atteso)
+                if atteso:
+                    self.assertEqual(r[0], IAT)
+        tok = T.token(T.tstinfo(imprint, IAT), self.tsa, [self.inter[1]])
+        self.assertIsNone(controlla("rfc3161", tok, "sha384", imprint))          # the link's hash is the token's
+        self.assertIsNone(controlla("rfc3161", tok, "sha512", bytes(64)))
+        with self.assertRaises(tm.MarcaError) as e:
+            tm.rinnova(self.c, self.link(_anno(2030), tsa=p384), self.radici, _anno(2031))
+        self.assertEqual((e.exception.motivo, e.exception.dettaglio), ("rinnovo_non_valido", "bad_stamp: links[1]"))
+
+    def test_name_table(self):
+        r2048, r1024 = rsa.generate_private_key(65537, 2048).public_key(), rsa.generate_private_key(65537, 1024).public_key()
+        p256, p384, p521 = (ec.generate_private_key(c()).public_key() for c in (ec.SECP256R1, ec.SECP384R1, ec.SECP521R1))
+        rsa_oid = {"sha256": "1.2.840.113549.1.1.11", "sha384": "1.2.840.113549.1.1.12", "sha512": "1.2.840.113549.1.1.13"}
+        ec_oid = {"sha256": "1.2.840.10045.4.3.2", "sha384": "1.2.840.10045.4.3.3", "sha512": "1.2.840.10045.4.3.4"}
+        casi = [(rsa_oid[h], r2048, None, "RS" + h[3:]) for h in rsa_oid]
+        casi += [("1.2.840.113549.1.1.1", r2048, h, "RS" + h[3:]) for h in rsa_oid]       # rsaEncryption: the hash given
+        casi += [("1.2.840.113549.1.1.1", r2048, None, None), (rsa_oid["sha256"], r1024, None, None),
+                 (rsa_oid["sha256"], p256, None, None), (ec_oid["sha256"], r2048, None, None), ("1.2.3", r2048, "sha256", None)]
+        for h, curva, nome in (("sha256", p256, "ES256"), ("sha384", p384, "ES384"), ("sha512", p521, "ES512")):
+            for altra in (p256, p384, p521):
+                casi.append((ec_oid[h], altra, None, nome if altra is curva else None))
+        for oid, pub, h, atteso in casi:
+            with self.subTest(oid=oid, h=h, atteso=atteso):
+                self.assertEqual(tm._nome_firma(oid, pub, h), atteso)
+
+    def test_hash_of_256_bits_refused(self):
+        with self.assertRaises(longterm.RenewalRefused):
+            longterm.next_imprint(tm._rinnovo_di(self.c)[1], longterm.digest_of_bytes(self.dati), "sha256")
+        imprint = longterm._imprint(longterm.digest_of_bytes(self.dati), longterm.DEFAULT, "sha384",
+                                    [tm._foglia_0(self.c)[1].value[1][sx.H_CTT]], "x")
+        with self.assertRaises(tm.MarcaError) as e:            # a token over SHA-256 is never a renewal
+            tm.rinnova(self.c, self.link(_anno(2030), "sha256", imprint=imprint[:32]), self.radici, _anno(2031))
+        self.assertEqual(e.exception.dettaglio, "hash: hash_name")
+        with self.assertRaises(KeyError):
+            tm._richiesta("sha256", bytes(32))
+        tm.rinnova(self.c, self.link(_anno(2030)), self.radici, _anno(2031))
+        doc = json.loads(self.documento())
+        doc["links"][1]["hash"] = "sha256"
+        self.scrivi_documento(json.dumps(doc).encode())
+        self.assertEqual(self.motivo(adesso=_anno(2031)), ("rinnovo_non_valido", "hash: links[1].hash"))
+
+    def test_token_over_another_imprint(self):
+        for nome, imprint in (("the data again", hashlib.sha512(self.dati).digest()), ("zeros", bytes(64))):
+            with self.subTest(nome):
+                with self.assertRaises(tm.MarcaError) as e:
+                    tm.rinnova(self.c, self.link(_anno(2030), imprint=imprint), self.radici, _anno(2031))
+                self.assertEqual(e.exception.dettaglio, "bad_stamp: links[1]")
+                self.assertFalse(os.path.lexists(os.path.join(self.c, tm.RINNOVO)))
+        altra = T.token(T.tstinfo(tm.impronta(bytes(64), "sha512"), IAT), self.tsa, [self.inter[1]])   # another signature
+        self.scrivi_documento(longterm.append_link(None, "sha512", "rfc3161", altra).encode())
+        self.assertEqual(self.motivo(adesso=_anno(2031)), ("rinnovo_non_valido", "bad_stamp: links[0]"))
+
+    def test_renewed_too_late_and_expired(self):
+        with self.assertRaises(tm.MarcaError) as e:                # ES256 is disallowed after 2035
+            tm.rinnova(self.c, self.link(_anno(2036, 1)), self.radici, _anno(2036, 2))
+        self.assertEqual(e.exception.dettaglio, "renewed_too_late: links[0]")
+        tm.rinnova(self.c, self.link(_anno(2035, 12)), self.radici, _anno(2035, 12))
+        self.assertEqual(self.motivo(adesso=_anno(2035, 12))["renew_by"], 2035)
+        self.assertEqual(self.motivo(adesso=_anno(2036, 1)), ("rinnovo_non_valido", "expired: links[1]"))
+        self.assertEqual(self.motivo(adesso=_anno(2034))[0], "rinnovo_non_valido")          # a link in the future
+        self.assertEqual(self.motivo(adesso=_anno(2034))[1], "future: links[1]")
+
+    def test_closed_document(self):
+        tm.rinnova(self.c, self.link(_anno(2030)), self.radici, _anno(2031))
+        buono = json.loads(self.documento())
+        self.assertIsInstance(self.motivo(adesso=_anno(2031)), dict)
+        for nome, cambia, atteso in (
+                ("key at the top", lambda d: d.update(altro=1), "unknown_key: document"),
+                ("key in a link", lambda d: d["links"][1].update(altro=1), "unknown_key: links[1]"),
+                ("key missing", lambda d: d.pop("registry"), "missing_key: document.registry"),
+                ("format", lambda d: d.update(format="omega-renewal/2"), "format: document.format"),
+                ("registry", lambda d: d.update(registry="omega-registry/0"), "registry: document.registry"),
+                ("kind", lambda d: d["links"][1].update(kind="drand"), "kind: links[1].kind"),
+                ("no links", lambda d: d.update(links=[]), "shape: document.links"),
+                ("token not base64", lambda d: d["links"][1].update(token="!"), "token: links[1].token"),
+                ("links swapped", lambda d: d["links"].reverse(), "bad_stamp: links[0]")):
+            with self.subTest(nome):
+                d = json.loads(json.dumps(buono))
+                cambia(d)
+                self.scrivi_documento(json.dumps(d).encode())
+                self.assertEqual(self.motivo(adesso=_anno(2031)), ("rinnovo_non_valido", atteso))
+        for nome, dati, atteso in (("not JSON", b"{", "json: document"), ("not UTF-8", b'{"\xff":1}', "json: document"),
+                                   ("member twice", b'{"format":1,"format":2}', "json: document")):
+            with self.subTest(nome):
+                self.scrivi_documento(dati)
+                self.assertEqual(self.motivo(adesso=_anno(2031)), ("rinnovo_non_valido", atteso))
+        os.unlink(os.path.join(self.c, tm.RINNOVO))
+        os.mkdir(os.path.join(self.c, tm.RINNOVO))                 # not a file: a refusal, never "no document"
+        self.assertEqual(self.motivo(adesso=_anno(2031))[0], "rinnovo_non_valido")
+
+    def test_folder_paths(self):
+        documento = os.path.join(self.c, tm.RINNOVO)
+        for nome, metti, atteso in (("a folder", lambda: os.mkdir(documento), "renewal.json: not a regular file"),
+                                    ("not UTF-8", lambda: self.scrivi_documento(b"\xff"), "json: document"),
+                                    ("not the format", lambda: self.scrivi_documento(b"{}"), "missing_key: document.format")):
+            with self.subTest(nome):
+                metti()
+                for fai in (lambda: tm.richiesta_rinnovo(self.c),
+                            lambda: tm.rinnova(self.c, self.link(_anno(2030), imprint=bytes(64)), self.radici, _anno(2031))):
+                    with self.assertRaises(tm.MarcaError) as e:
+                        fai()
+                    self.assertEqual((e.exception.motivo, e.exception.dettaglio), ("rinnovo_non_valido", atteso))
+                (os.rmdir if os.path.isdir(documento) else os.unlink)(documento)
+        vero = os.replace
+        with mock.patch.object(tm.os, "replace", side_effect=OSError("no")):    # nothing is left behind
+            with self.assertRaises(OSError):
+                tm.rinnova(self.c, self.link(_anno(2030)), self.radici, _anno(2031))
+        self.assertEqual(sorted(n for n in os.listdir(self.c) if "renewal" in n), [])
+        self.assertIs(os.replace, vero)
+
+    def test_without_a_token_or_without_document(self):
+        self.assertIsNone(self.motivo())                           # no document: as before, campi["rinnovo"] None
+        c = self.esporta("senza")
+        with self.assertRaises(tm.MarcaError) as e:
+            tm.richiesta_rinnovo(c)
+        self.assertEqual(e.exception.motivo, "marca_assente")
+        with open(os.path.join(c, tm.RINNOVO), "wb") as f:
+            f.write(b"{}")
+        e = sv.verifica_cartella(c, **self.arg)                    # not stamped: the document is not ignored
+        self.assertEqual((e.ok, e.motivo), (False, "rinnovo_non_valido"))
+
+    def test_cli(self):
+        pub = ["--alg", "-19", "--ts-pub", self.k[1].pub.hex(), "--politica-pub", self.k[2].pub.hex()]
+        ca = self.p("ca.pem")
+        with open(ca, "wb") as f:
+            f.write(T.pem(self.ca[1]))
+        lancia = TestCli.lancia
+        rc, prima = lancia(self, "verify", self.c, *pub, "--tsa-ca", ca)
+        self.assertEqual(rc, 0, prima)
+        self.assertNotIn("renewal", prima)
+        for h, oid in (("sha512", "sha512"), ("sha384", "sha384")):
+            q = self.p("q_" + h)
+            rc, out = lancia(self, "timestamp", "renew-request", self.c, q, "--hash", h)
+            self.assertEqual(rc, 0, out)
+            with open(q, "rb") as f:
+                mi = tm._uno(f.read(), "request").figli()[1].figli()
+            self.assertEqual(mi[0].grezzo, T.alg(T.SHA[oid]))
+            self.assertEqual(mi[1].valore, longterm.next_imprint(tm._rinnovo_di(self.c)[1],
+                                                                 longterm.digest_of_bytes(self.dati), h))
+        self.assertEqual(lancia(self, "timestamp", "renew-request", self.c, self.p("q3"), "--hash", "sha256")[0], 2)
+        rc, out = lancia(self, "timestamp", "renew-request", self.c, self.p("q4"))
+        self.assertEqual(out, "request written: %s (sha512 imprint of the next link of the renewal)\n" % self.p("q4"))
+        with open(self.p("q4"), "rb") as f, open(self.p("q_sha512"), "rb") as g:
+            self.assertEqual(f.read(), g.read())                   # SHA-512 when --hash is not given
+        risposta = self.p("r.tsr")
+        with open(risposta, "wb") as f:
+            f.write(T.risposta(self.link(IAT + 5)))
+        rc, out = lancia(self, "timestamp", "renew-attach", self.c, risposta, "--tsa-ca", ca)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("renewal of 2 links holds: upper bound %s, last stamp %s, renew by the end of 2035"
+                      % (_iso(IAT + 1), _iso(IAT + 5)), out)
+        rc, out = lancia(self, "verify", self.c, *pub, "--tsa-ca", ca)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, prima.rstrip("\n") + "; renewal of 2 links holds: upper bound %s, last stamp %s, "
+                         "renew by the end of 2035\n" % (_iso(IAT + 1), _iso(IAT + 5)))
+        doc = self.documento()
+        rc, out = lancia(self, "timestamp", "renew-attach", self.c, risposta, "--tsa-ca", ca)   # its imprint is old now
+        self.assertEqual((rc, "REFUSED rinnovo_non_valido bad_stamp: links[2]" in out), (1, True), out)
+        self.assertEqual(self.documento(), doc)
+        self.assertEqual(lancia(self, "timestamp", "renew-attach", self.c, risposta, "--tsa-ca", self.p("assente"))[0], 2)
+        self.assertEqual(lancia(self, "timestamp", "renew-attach", self.c, risposta)[0], 2)          # --tsa-ca is required
+        rc, out = lancia(self, "timestamp", "renew-attach", self.c, self.p("assente"), "--tsa-ca", ca)
+        self.assertEqual((rc, out), (1, "REFUSED marca_fuori_forma assente: FileNotFoundError\n"))
+        self.assertEqual(self.documento(), doc)
+        self.scrivi_documento(b"{")
+        rc, out = lancia(self, "verify", self.c, *pub, "--tsa-ca", ca)
+        self.assertEqual((rc, "REFUSED rinnovo_non_valido json: document" in out), (1, True), out)
 
 
 if __name__ == "__main__":

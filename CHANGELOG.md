@@ -1,7 +1,21 @@
 # Changelog
 
-## Unreleased: prototype of the composite signature (branch `prototipo-composita-20261218`, not released)
+## 0.4.0 (2026-12-21): composite signature, renewal of the time-stamp, omega-nucleo-comune 0.7.0
 
+- 0.3.1 was never released: its entries below come out with 0.4.0.
+- New: the renewal of the time-stamp of an export. `pq-scitt timestamp renew-request` writes the request for the next
+  link (SHA-384 or SHA-512), `pq-scitt timestamp renew-attach` adds the TSA's token to `renewal.json` in the folder of
+  the export only if the whole document verifies; `pq-scitt verify --tsa-ca` reads `renewal.json` when it is there
+  and prints the number of links, the upper bound and the year by which to renew. Format `omega-renewal/1` and its
+  check: the rule "A window of time and its renewal" of omega-nucleo-comune (after RFC 4998 §5.2). Each signature of a
+  token and of its certificates must have a name in the core's registry (`omega-registry/1`), or the link fails.
+  Reason added: `rinnovo_non_valido`. Rules: `docs/TIMESTAMP.md`, "Renewal"; tests: `TestRenewal` in
+  `tests/test_timestamp.py`. Without `renewal.json` the verifier answers as before.
+- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.7.0 (commit c4f8a55), copied by its `nucleo_sync.py`; it
+  was 0.2.0. `pq_scitt/ed25519_keys.py` uses the core's `ed25519_order`, the module the core took from this package
+  in its 0.7.0 with one change: `strict_problem` answers `key_not_decodable` for a key that is not bytes or bytearray
+  before it reads the cache. `pq_scitt/ed25519_order.py` stays as a name for the same module. `check_tree.py`
+  resolves relative imports against the file's package (one that leaves the package is still refused).
 - New: `--alg -65556`, the composite signature ML-DSA-65 + ECDSA P-384 (`id-MLDSA65-ECDSA-P384-SHA512` of RFC 10073),
   in `pq-scitt export`, `verify` and `timestamp`. The number is one of those the IANA registry "COSE Algorithms"
   reserves for private use (less than -65536): on 2026-12-18 the registry has no composite algorithm and

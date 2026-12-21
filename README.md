@@ -19,11 +19,13 @@ Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA
 - `pq_scitt.scitt.export`, `pq_scitt.scitt.verify`, `pq_scitt.scitt.cbor` (`pq-scitt export`, `pq-scitt verify`):
   export such a ledger as IETF SCITT Transparent Statements (COSE_Sign1, RFC 9943) with RFC 9162 Merkle inclusion
   proofs in the receipts (RFC 9942), and verify an export with a closed verifier. Algorithms: Ed25519 (-19, RFC 9864),
-  EdDSA (-8, interop mode; marked Deprecated in the IANA COSE Algorithms registry by RFC 9864), ML-DSA-65 (-49, RFC 9964); on the prototype branch also the composite ML-DSA-65 + ECDSA P-384 of RFC 10073 under the private-use number -65556 (`docs/COMPOSITE.md`). Profile 2 adds a signed issue time, key validity windows,
+  EdDSA (-8, interop mode; marked Deprecated in the IANA COSE Algorithms registry by RFC 9864), ML-DSA-65 (-49, RFC 9964) and, since 0.4.0, the composite ML-DSA-65 + ECDSA P-384 of RFC 10073 under the private-use number -65556 (`docs/COMPOSITE.md`). Profile 2 adds a signed issue time, key validity windows,
   revoked key ids, per-entry salted commitments and RFC 9162 consistency proofs between two exports.
 - `pq_scitt.scitt.timestamp` (`pq-scitt timestamp request | attach`, since 0.3.0): an RFC 3161 time-stamp token on an
   export (RFC 9921, "COSE, then timestamp"), so that the time of the signatures rests on a third party and not only on
-  the signer. The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
+  the signer; `renew-request | renew-attach` (since 0.4.0) add later tokens over the data and the earlier tokens
+  (`renewal.json`, format `omega-renewal/1` of omega-nucleo-comune, after RFC 4998 §5.2), so that the time still holds
+  when the algorithms of the first token are disallowed. The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
 - `pq_scitt.ed25519_keys`, `pq_scitt.ed25519_order`: refuse Ed25519 public keys and signature R values of small
   order, keys outside the prime-order subgroup and non-canonical encodings (RFC 8032 §5.1.3), before the signature
   equation is checked.
@@ -54,8 +56,9 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
 
 - **Releases**: 0.1.0, a GitHub release (12 November 2026: wheel, sdist, SHA256SUMS), not on PyPI, extracted on
   2026-11-08 from a larger private code base by the same author; 0.1.1 and 0.1.2 fix the defects listed in `CHANGELOG.md`;
-  0.3.0 adds the time-stamp of an export; 0.3.1 (dated 2026-12-12, released when the tag `v0.3.1` has its GitHub
-  release) refuses with a reason, instead of a traceback, a `cryptography` without ML-DSA.
+  0.3.0 adds the time-stamp of an export; 0.3.1 (dated 2026-12-12) was never released, its changes come out with 0.4.0
+  (dated 2026-12-21, released when the tag `v0.4.0` has its GitHub release): the composite signature and the renewal
+  of the time-stamp.
 - **One maintainer** (Roberto Locatelli). No independent review outside the author's own process yet.
 - **Tests** of version 0.1.0, measured on 2026-11-08 on Linux x86-64 in clean virtual environments, against the **installed wheel**
   (dependencies from `requirements/ci.txt`): Python 3.10.22, 3.11.2, 3.12.15, 3.13.15 and 3.14.8, each 243 unittest
@@ -184,7 +187,9 @@ export stamped before that second and refuses one stamped later, whatever time i
 - The issue time `iat` of profile 2 is stated by the signer: whoever holds a key can date a signature anywhere inside
   that key's validity window (measured: an export dated 200 days back inside a 360-day window verifies). A time-stamp
   token (0.3.0) proves that the signatures existed at its time, not when they were made, and its own signature is RSA or
-  ECDSA, not post-quantum.
+  ECDSA, not post-quantum. A renewal (0.4.0) keeps that time only if a new token is added before the algorithms of the
+  last one are disallowed (NIST IR 8547: after 2035 for RSA and ECDSA); its tokens are RSA or ECDSA too, no TSA with a
+  post-quantum signature was used in the tests.
 - Revoked key ids written in a policy cover only the export that carries that policy, and the exporter refuses to sign
   with a key its own policy revokes. For exports already handed out, a revocation works only when the verifier is given
   the key id: `pq-scitt verify … --revocata KID[@TIME]` (then `chiave_revocata`).

@@ -62,6 +62,7 @@ MOTIVI = cbor.MOTIVI + (
     "chiave_revocata", "chiave_fuori_validita", "revocate_fuori_forma", "impegno_non_valido",
     "politica_diversa", "consistenza_fuori_forma", "testa_non_firmata", "tree_size_non_cresce", "consistenza_non_valida",
     "marca_assente", "marca_fuori_forma", "marca_impronta", "marca_non_valida", "iat_dopo_marca",
+    "rinnovo_non_valido",
 )
 
 PROT_STATEMENT = frozenset({sx.H_ALG, sx.H_CTY, sx.H_KID, sx.H_CWT})
@@ -407,13 +408,14 @@ def _tempo_di(e: Esito, versione, validita, revocate, cosa: str, entro: Optional
 
 def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, chiave_ts: Tuple[int, bytes],
                       chiave_politica: Tuple[int, bytes], revocate_esterne=(), righe=None, sali=None,
-                      radici_tsa=None) -> Esito:
+                      radici_tsa=None, adesso=None) -> Esito:
     """A whole export: leaf 0 = policy signed by the trusted policy key; the anchors of the policy become the
     Issuer keys; all leaves 0..n-1 present once, same root and same tree_size (a single tree).
     The TS and policy keys come from OUTSIDE (fixed by the verifier), not from the manifest.
     revocate_esterne: revoked hex kids given from outside (revocation channel, amendment 9c/9e), or a map kid → second
     from which it is revoked (None = always). righe + sali: /2 riservato export, verification of the commitments and of
-    the chain (amendment 10d). radici_tsa: the trust anchors of a TSA; leaf 0 must be stamped (docs/TIMESTAMP.md)."""
+    the chain (amendment 10d). radici_tsa: the trust anchors of a TSA; leaf 0 must be stamped (docs/TIMESTAMP.md); a renewal.json in the folder is
+    verified at the time `adesso` (seconds; default: the clock) and is campi["rinnovo"]."""
     if (not isinstance(revocate_esterne, (list, tuple, set, frozenset, dict))
             or not all(type(k) is str and sx.RE_KID.fullmatch(k) for k in revocate_esterne)
             or isinstance(revocate_esterne, dict) and not all(t is None or _int(t) for t in revocate_esterne.values())):
@@ -531,8 +533,19 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
         motivo = sx.verifica_catena(righe, p["formato"])
         if motivo:
             return Esito(False, "catena_riga_non_valida", motivo)
+    rinnovo = None
+    if os.path.lexists(os.path.join(cartella, timestamp.RINNOVO)):      # never ignored: verified, or a refusal
+        if marca is None:
+            return Esito(False, "rinnovo_non_valido", timestamp.RINNOVO + " without a token verified with --tsa-ca")
+        dati = _leggi_file(cartella, timestamp.RINNOVO)
+        if isinstance(dati, Esito):
+            return Esito(False, "rinnovo_non_valido", dati.dettaglio)
+        try:
+            rinnovo = timestamp.verifica_rinnovo(dati, e0.campi["ts_firma"], radici_tsa, adesso)
+        except timestamp.MarcaError as e:
+            return Esito(False, e.motivo, e.dettaglio)
     return Esito(True, campi={"tree_size": n, "radice": radice.hex(), "sub": e0.campi["sub"], "profilo": p["profilo"],
-                              "marca": marca})
+                              "marca": marca, "rinnovo": rinnovo})
 
 
 def consistenza_regge(m: int, n: int, radice_m: bytes, radice_n: bytes, percorso) -> bool:
@@ -723,7 +736,7 @@ def _main(argv=None) -> int:
     if e.ok:
         sx.stampa("OK %d leaves, root %s, sub %s, %s%s%s" % (e.campi["tree_size"], e.campi["radice"], e.campi["sub"],
               e.campi["profilo"], ", commitments and chain verified with the salts" if righe is not None else "",
-              descrivi_marca(e.campi["marca"])))
+              descrivi_marca(e.campi["marca"]) + timestamp.descrivi_rinnovo(e.campi["rinnovo"])))
         return 0
     sx.stampa("REFUSED %s %s" % (e.motivo, e.dettaglio))
     return 1
