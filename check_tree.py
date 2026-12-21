@@ -41,6 +41,9 @@ TERZE_PARTI = {"cryptography", "slhdsa", "oqs", "boto3", "botocore"}
 # the test of scitt-cose skips where it is not installed, and the CI fails on that skip)
 ASSENTI_DICHIARATI = {("src/pq_scitt/ledger/standalone.py", "cryptovalid_tip"), ("tests/test_scitt_cose.py", "cbor2"),
                       ("tests/test_scitt_cose.py", "scitt_cose")}
+# optional modules of the copied core, imported inside a try whose failure leaves the core's own Python code in use
+# (omega-nucleo-comune 0.8.0: PyNaCl, not a dependency of this package)
+OPZIONALI_DEL_NUCLEO = {("src/pq_scitt/_nucleo/ed25519_order.py", "nacl.bindings")}
 RADICE_PACCHETTO = "pq_scitt"
 SRC = "src/"
 REGOLE = [  # split in two pieces so that this file does not match itself
@@ -128,7 +131,7 @@ def controlla_import(percorso, testo, nudi, qualificati, nomi_pacchetto, difetti
     std = set(sys.stdlib_module_names)
 
     def ammesso(nome):
-        if (percorso, nome) in ASSENTI_DICHIARATI:
+        if (percorso, nome) in ASSENTI_DICHIARATI or (percorso, nome) in OPZIONALI_DEL_NUCLEO:
             return True
         testa = nome.split(".")[0]
         if testa == RADICE_PACCHETTO:

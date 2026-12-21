@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (2026-12-21): composite signature, renewal of the time-stamp, omega-nucleo-comune 0.7.0
+## 0.4.0 (2026-12-21): composite signature, renewal of the time-stamp, omega-nucleo-comune 0.8.0
 
 - 0.3.1 was never released: its entries below come out with 0.4.0.
 - CI: OpenBao 2.7.4 (from 2.7.3: eight security fixes of the server, GHSA-6746-jjxj-w8mv and others, in the
@@ -11,6 +11,18 @@
 - Fixed (security): rule 6 held only the TSA's own key to RSA of 2048 bits or more or ECDSA on P-256, P-384 or
   P-521; an issuer of the chain, the anchor included, with RSA of 1024 bits or a key on another curve (secp256k1) was
   accepted. Every issuer is now held to the same kinds (`marca_non_valida`). Present since 0.3.0.
+- Security: rule 6 also asks rule 6 of "A check by openssl" of omega-nucleo-comune 0.8.0 (`path_key_problem`) for the
+  key of every certificate of the path, the TSA's, each intermediate's and the anchor's: a key is taken only when both
+  take it. This adds a day to RSA (2048 to 2999 bits only before 2029-01-01, 3000 bits or more on every day) and the
+  exponent (odd, 2^16 < e < 2^256: e = 3 was accepted). The day is the day of the check; for a renewal, the keys of
+  link n are judged on the day of T of link n+1 (`renewed_too_late: links[n]`) and those of the last link on the day
+  of the check (`expired: links[n]`), and `renew_by` is no later than the last year in which every key of the last
+  link's path is admitted. An issuer whose key is not admitted on that day is skipped when the path is built.
+  `verifica_token(token, firma, radici, adesso=None)` and `verifica_transparent_statement(..., adesso=None)` take the
+  time of the check (seconds; default: the clock); calls without it work as before. Rules: `docs/TIMESTAMP.md`, 6 and 11;
+  tests: `TestKeyDays` in `tests/test_timestamp.py` (10). All 10 fail on 6946386; with `verifica_token` there given an
+  `adesso` it ignores, 8 fail and 2 pass (RSA of 3072 bits on every day, RSA of 1024 bits refused also on 2019-09-30,
+  a day the core alone admits it: pq-scitt keeps 2048 bits or more).
 - New: the renewal of the time-stamp of an export. `pq-scitt timestamp renew-request` writes the request for the next
   link (SHA-384 or SHA-512), `pq-scitt timestamp renew-attach` adds the TSA's token to `renewal.json` in the folder of
   the export only if the whole document verifies; `pq-scitt verify --tsa-ca` reads `renewal.json` when it is there
@@ -21,7 +33,7 @@
   `tests/test_timestamp.py`. Without `renewal.json` the verifier answers as before.
   A document that would exceed the size the verifier reads (`cbor.MAX_BYTES`) is not written, and a
   `renewal.json.new` already there is refused (`rinnovo_non_valido`, with the reason).
-- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.7.0 (commit c4f8a55), copied by its `nucleo_sync.py`; it
+- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.8.0 (commit 10fe509), copied by its `nucleo_sync.py`; it
   was 0.2.0. `pq_scitt/ed25519_keys.py` uses the core's `ed25519_order`, the module the core took from this package
   in its 0.7.0 with one change: `strict_problem` answers `key_not_decodable` for a key that is not bytes or bytearray
   before it reads the cache. `pq_scitt/ed25519_order.py` stays as a name for the same module. `check_tree.py`

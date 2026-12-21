@@ -195,7 +195,7 @@ def radice_da_prova(foglia: bytes, indice: int, tree_size: int, percorso) -> byt
 
 
 def _verifica(dati, alg_statement, alg_receipt, chiavi_issuer, chiavi_ts, radice_attesa, tree_size_atteso,
-              controllo_dominio, radici_tsa=None) -> Dict:
+              controllo_dominio, radici_tsa=None, adesso=None) -> Dict:
     prot_b, prot, nonprot, payload, firma = _sign1(dati, "statement")
     if set(prot) != PROT_STATEMENT:
         raise _Rifiuto("header_protetto_fuori_profilo", "statement")
@@ -270,7 +270,7 @@ def _verifica(dati, alg_statement, alg_receipt, chiavi_issuer, chiavi_ts, radice
     marca = None
     if radici_tsa is not None:
         try:
-            marca = timestamp.verifica_token(r_nonprot[sx.H_CTT], r_firma, radici_tsa)
+            marca = timestamp.verifica_token(r_nonprot[sx.H_CTT], r_firma, radici_tsa, adesso)
         except timestamp.MarcaError as e:
             raise _Rifiuto(e.motivo, e.dettaglio) from None
 
@@ -310,12 +310,13 @@ def verifica_transparent_statement(dati, *, alg_statement: int, alg_receipt: int
                                    chiavi_issuer: Dict[bytes, Tuple[int, bytes]],
                                    chiavi_ts: Dict[bytes, Tuple[int, bytes]],
                                    radice_attesa: Optional[bytes] = None, tree_size_atteso: Optional[int] = None,
-                                   controllo_dominio: bool = True, radici_tsa=None) -> Esito:
+                                   controllo_dominio: bool = True, radici_tsa=None, adesso=None) -> Esito:
     """Esito(ok, motivo). alg_statement and alg_receipt are required: None = rejection alg_atteso_mancante.
-    radici_tsa (timestamp.carica_radici): the receipt must carry a token of a TSA under them (campi["marca"])."""
+    radici_tsa (timestamp.carica_radici): the receipt must carry a token of a TSA under them (campi["marca"]), the keys
+    of its path admitted on the day of `adesso` (seconds; default: the clock)."""
     try:
         campi = _verifica(dati, alg_statement, alg_receipt, chiavi_issuer or {}, chiavi_ts or {}, radice_attesa,
-                          tree_size_atteso, controllo_dominio, radici_tsa)
+                          tree_size_atteso, controllo_dominio, radici_tsa, adesso)
     except _Rifiuto as r:
         return Esito(False, r.motivo, r.dettaglio)
     except RecursionError:
@@ -421,8 +422,9 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
     The TS and policy keys come from OUTSIDE (fixed by the verifier), not from the manifest.
     revocate_esterne: revoked hex kids given from outside (revocation channel, amendment 9c/9e), or a map kid → second
     from which it is revoked (None = always). righe + sali: /2 riservato export, verification of the commitments and of
-    the chain (amendment 10d). radici_tsa: the trust anchors of a TSA; leaf 0 must be stamped (docs/TIMESTAMP.md); a renewal.json in the folder is
-    verified at the time `adesso` (seconds; default: the clock) and is campi["rinnovo"]."""
+    the chain (amendment 10d). radici_tsa: the trust anchors of a TSA; leaf 0 must be stamped (docs/TIMESTAMP.md), the keys
+    of its token's path admitted on the day of `adesso` (seconds; default: the clock); a renewal.json in the folder is
+    verified at the time `adesso` and is campi["rinnovo"]."""
     if (not isinstance(revocate_esterne, (list, tuple, set, frozenset, dict))
             or not all(type(k) is str and sx.RE_KID.fullmatch(k) for k in revocate_esterne)
             or isinstance(revocate_esterne, dict) and not all(t is None or _int(t) for t in revocate_esterne.values())):
@@ -441,7 +443,7 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
     if isinstance(dati0, Esito):
         return dati0
     e0 = verifica_transparent_statement(dati0, alg_statement=chiave_politica[0], alg_receipt=alg_receipt,
-                                        chiavi_issuer=pol, chiavi_ts=ts, radici_tsa=radici_tsa)
+                                        chiavi_issuer=pol, chiavi_ts=ts, radici_tsa=radici_tsa, adesso=adesso)
     if not e0.ok:
         return e0
     if e0.campi["cty"] != sx.CTY_POLITICA or e0.campi["indice"] != 0:

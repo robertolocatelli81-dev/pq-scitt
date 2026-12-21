@@ -25,7 +25,9 @@ Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA
   export (RFC 9921, "COSE, then timestamp"), so that the time of the signatures rests on a third party and not only on
   the signer; `renew-request | renew-attach` (since 0.4.0) add later tokens over the data and the earlier tokens
   (`renewal.json`, format `omega-renewal/1` of omega-nucleo-comune, after RFC 4998 §5.2), so that the time still holds
-  when the algorithms of the first token are disallowed. The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
+  when the algorithms of the first token are disallowed. Every key of the path of a token, the anchor's included, must
+  be admitted on the day of the check, or for a renewed link on the day of the next link, by rule 6 of
+  omega-nucleo-comune 0.8.0 (RSA of 2048 to 2999 bits only up to 2028-12-31). The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
 - `pq_scitt.ed25519_keys`, `pq_scitt.ed25519_order`: refuse Ed25519 public keys and signature R values of small
   order, keys outside the prime-order subgroup and non-canonical encodings (RFC 8032 §5.1.3), before the signature
   equation is checked.

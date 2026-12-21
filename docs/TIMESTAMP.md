@@ -26,7 +26,14 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    certificate below the anchor is valid **at the time of the token**, not today; issuers are CAs that may sign
    certificates, within their path length, with a key of the same kinds as the TSA's (RSA of 2048 bits or more, or
    ECDSA on P-256, P-384 or P-521; since 0.4.0, the anchor included: 0.3.0 checked only the TSA's key) (each certificate is tried once: a chain built to be met again at another
-   length can be refused); a critical extension outside basicConstraints, keyUsage and extKeyUsage, or
+   length can be refused). Since 0.4.0 the key of every certificate of the path, the TSA's, each intermediate's and
+   the anchor's, must also be admitted by rule 6 of "A check by openssl" of omega-nucleo-comune 0.8.0
+   (`path_key_problem`, after ECCG Agreed Cryptographic Mechanisms v3.0, ETSI TS 119 312 V2.1.1 and EU DSS 6.5.2) on
+   the day of the check (`verify`: the day of the clock; `verifica_token(..., adesso)` and
+   `verifica_cartella(..., adesso=)`: the day of `adesso`): RSA of 3000 bits or more on every day, RSA of 2048 to 2999
+   bits only before 2029-01-01 (up to 2028-12-31), and an RSA exponent odd with 2^16 < e < 2^256. A key is taken only
+   when both rules take it. An issuer whose key is not admitted on that day is skipped when the path is built, so
+   another certificate of the same name can complete it; a critical extension outside basicConstraints, keyUsage and extKeyUsage, or
    name constraints, is refused because this verifier does not apply them. An anchor is an issuer: the TSA's own
    certificate given as an anchor is not accepted, and the validity of an anchor is not checked. The certificates are
    read by the `cryptography` library, which admits some encodings that are not DER; the rest of the token is read
@@ -77,7 +84,11 @@ copied unchanged.
     ECDSA only with the hash of its curve (ES256 on P-256, ES384 on P-384, ES512 on P-521). A signature it cannot name
     (for example ECDSA on P-384 with SHA-256, which rule 6 accepts) makes the link fail. Each link must be followed by
     the next one in a year in which none of its algorithms is disallowed (`renewed_too_late`), and the last one must
-    not be disallowed now (`expired`). The output adds the number of links, the upper bound (T of link 0), the time of
+    not be disallowed now (`expired`). Since 0.4.0 the keys of rule 6 follow the same order: the keys of the path of
+    link n are judged on the day of T of link n+1 (`renewed_too_late: links[n]` when one is not admitted then), those
+    of the last link on the day of the check (`expired: links[n]`). A path of RSA of 2048 bits is thus renewed by
+    2028-12-31 at the latest, and the year by which to renew is never later than the last year in which every key of
+    the last link's path is admitted (2028 for RSA of 2048 bits). The output adds the number of links, the upper bound (T of link 0), the time of
     the last link and the last year by which to renew. Refused: `rinnovo_non_valido` with the reason of
     omega-nucleo-comune (`bad_stamp: links[1]`, `unknown_key: document`, ...); a `renewal.json` without `--tsa-ca`, or
     one that is not a regular file or is larger than 4 MiB, is refused. Without `renewal.json` the verifier does what it did in 0.3.0.

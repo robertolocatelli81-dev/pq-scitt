@@ -250,7 +250,7 @@ class TestToken(Base):
 
     def esito(self, tok, radici=None):
         try:
-            return tm.verifica_token(tok, self.FIRMA, self.radici if radici is None else radici)
+            return tm.verifica_token(tok, self.FIRMA, self.radici if radici is None else radici, IAT)
         except tm.MarcaError as e:
             self.assertIn(e.motivo, sv.MOTIVI)
             return e.motivo
@@ -489,6 +489,206 @@ class TestToken(Base):
         self.assertEqual(passati, [])
         self.assertEqual({self.esito(tok[:n]) for n in range(len(tok))}, {"marca_fuori_forma"})
 
+def _giorno(y, m, d, secondi=0):
+    return calendar.timegm((y, m, d, 0, 0, 0)) + secondi
+
+
+ULTIMO_2048 = _giorno(2028, 12, 31, GIORNO - 1)     # the last second on which RSA of 2048 bits is admitted
+PRIMO_SENZA = _giorno(2029, 1, 1)                    # registry.KEY_SIZES of omega-nucleo-comune 0.8.0
+
+
+class TestKeyDays(Base):
+    """0.4.0, rule 6 with omega-nucleo-comune 0.8.0 (path_key_problem): every key of the path, signer, intermediate
+    and anchor, admitted on the day of the check, or of the next link of a renewal."""
+    FIRMA = bytes(range(64))
+    _chiavi = {}
+
+    @classmethod
+    def chiave(cls, bits, e=65537):
+        if (bits, e) not in cls._chiavi:
+            cls._chiavi[bits, e] = rsa.generate_private_key(e, bits)
+        return cls._chiavi[bits, e]
+
+    def percorso(self, dove, chiave, nome="k"):
+        """(anchors, token over FIRMA at IAT) whose certificate at `dove` (anchor, intermediate, signer) holds `chiave`,
+        the others on P-256."""
+        ca = T.certificato("root " + nome, ca=True, chiave=chiave if dove == "anchor" else None)
+        inter = T.certificato("intermediate " + nome, ca, ca=True, chiave=chiave if dove == "intermediate" else None)
+        tsa = T.certificato("tsa " + nome, inter, chiave=chiave if dove == "signer" else None)
+        return tm.carica_radici(T.pem(ca[1])), self.token(tsa, [inter[1]])
+
+    def token(self, tsa, certi, quando=IAT, imprint=None):
+        return T.token(T.tstinfo(imprint or tm.impronta(self.FIRMA, "sha512"), quando), tsa, certi, h="sha512")
+
+    def esito(self, radici, tok, adesso):
+        try:
+            return tm.verifica_token(tok, self.FIRMA, radici, adesso)
+        except tm.MarcaError as e:
+            return e.motivo, e.dettaglio
+
+    def test_rsa_2048_up_to_2028_12_31(self):
+        for dove in ("anchor", "intermediate", "signer"):
+            with self.subTest(dove):
+                radici, tok = self.percorso(dove, self.chiave(2048))
+                self.assertIsInstance(self.esito(radici, tok, ULTIMO_2048), tm.Marca)
+                r = self.esito(radici, tok, PRIMO_SENZA)
+                self.assertEqual(r[0], "marca_non_valida")
+                self.assertIn("key not admitted on 2029-01-01 (weak_key)", r[1])
+
+    def test_rsa_3072_on_every_day(self):
+        for dove in ("anchor", "intermediate", "signer"):
+            with self.subTest(dove):
+                radici, tok = self.percorso(dove, self.chiave(3072))
+                for adesso in (IAT, PRIMO_SENZA, longterm.MAX_TIME):
+                    self.assertIsInstance(self.esito(radici, tok, adesso), tm.Marca)
+
+    def test_exponent_3_refused(self):
+        for dove in ("anchor", "intermediate", "signer"):
+            with self.subTest(dove):
+                r = self.esito(*self.percorso(dove, self.chiave(3072, 3)), IAT)
+                self.assertEqual(r[0], "marca_non_valida")
+                self.assertIn("key not admitted on 2026-09-21 (weak_key)", r[1])
+
+    def test_rsa_1024_refused_also_where_the_core_admits_it(self):
+        """the core admits RSA of 1024 bits before 2019-10-01; pq-scitt's own rule (2048 bits or more) still refuses"""
+        for dove in ("anchor", "intermediate", "signer"):
+            with self.subTest(dove):
+                radici, tok = self.percorso(dove, self.chiave(1024))
+                for adesso in (_giorno(2019, 9, 30), IAT):
+                    r = self.esito(radici, tok, adesso)
+                    self.assertEqual(r[0], "marca_non_valida")
+                    self.assertIn("key of the TSA not admitted" if dove == "signer" else       # _firma_tsa first
+                                  "key not admitted (RSA of 2048 bits or more, or ECDSA on P-256, P-384 or P-521)", r[1])
+
+    def test_the_clock_by_default(self):
+        radici, tok = self.percorso("signer", self.chiave(2048))
+        with mock.patch.object(tm.time, "time", return_value=PRIMO_SENZA + 0.5):
+            with self.assertRaises(tm.MarcaError):
+                tm.verifica_token(tok, self.FIRMA, radici)
+        with mock.patch.object(tm.time, "time", return_value=ULTIMO_2048 + 0.5):
+            self.assertIsInstance(tm.verifica_token(tok, self.FIRMA, radici), tm.Marca)
+        for adesso in (-1, longterm.MAX_TIME + 1, 1.5, "1", True):
+            with self.subTest(adesso=adesso):
+                self.assertEqual(self.esito(radici, tok, adesso),
+                                 ("marca_non_valida", "adesso: an integer of seconds from 1970 to 9999"))
+        for adesso in (0, longterm.MAX_TIME):           # the bounds: 1970-01-01 and 9999-12-31
+            self.assertIsInstance(self.esito(*self.percorso("signer", self.chiave(3072)), adesso), tm.Marca)
+
+    def test_weak_twin_is_skipped(self):
+        """two anchors of one name, RSA-2048 and RSA-3072; the intermediate (one name, one key) certified by each, the
+        one under the weak anchor first in the token: on 2029-01-01 the path goes through the other"""
+        debole = T.certificato("root twin", ca=True, chiave=self.chiave(2048))
+        forte = T.certificato("root twin", ca=True, chiave=self.chiave(3072))
+        k = ec.generate_private_key(ec.SECP256R1())
+        sotto_debole = T.certificato("intermediate twin", debole, ca=True, chiave=k)
+        sotto_forte = T.certificato("intermediate twin", forte, ca=True, chiave=k)
+        tsa = T.certificato("tsa twin", sotto_debole)
+        radici = tm.carica_radici(T.pem(debole[1], forte[1]))
+        tok = self.token(tsa, [sotto_debole[1], sotto_forte[1]])
+        self.assertIsInstance(self.esito(radici, tok, PRIMO_SENZA), tm.Marca)
+        # positive control: without the twin under the strong anchor, refused on that day and taken the day before
+        solo = self.token(tsa, [sotto_debole[1]])
+        self.assertEqual(self.esito(radici, solo, PRIMO_SENZA)[0], "marca_non_valida")
+        self.assertIsInstance(self.esito(radici, solo, ULTIMO_2048), tm.Marca)
+
+    def test_verify_judges_on_the_day_of_adesso(self):
+        """verifica_cartella and verifica_transparent_statement give their `adesso` to the check of the token"""
+        ca = T.certificato("root rsa", ca=True, chiave=self.chiave(2048))
+        tsa = T.certificato("tsa rsa", ca)
+        radici = tm.carica_radici(T.pem(ca[1]))
+        c = self.esporta()
+        tm.allega(c, self.marca(c, IAT, tsa=tsa, certi=[], h="sha512"), self.p("m"), radici_tsa=radici, **self.arg)
+        self.assertIsNone(self.motivo(self.p("m"), radici_tsa=radici, adesso=ULTIMO_2048))
+        self.assertEqual(self.motivo(self.p("m"), radici_tsa=radici, adesso=PRIMO_SENZA), "marca_non_valida")
+        with open(os.path.join(self.p("m"), tm.FOGLIA_0), "rb") as f:
+            dati = f.read()
+        arg = dict(alg_statement=self.arg["chiave_politica"][0], alg_receipt=self.arg["alg_receipt"],
+                   chiavi_issuer={sx.kid_di(self.k[2].pub): self.arg["chiave_politica"]},
+                   chiavi_ts={sx.kid_di(self.k[1].pub): self.arg["chiave_ts"]}, radici_tsa=radici)
+        self.assertTrue(sv.verifica_transparent_statement(dati, **arg, adesso=ULTIMO_2048).ok)
+        self.assertEqual(sv.verifica_transparent_statement(dati, **arg, adesso=PRIMO_SENZA).motivo, "marca_non_valida")
+        with mock.patch.object(tm.time, "time", return_value=PRIMO_SENZA):          # default: the clock
+            self.assertEqual(sv.verifica_transparent_statement(dati, **arg).motivo, "marca_non_valida")
+            self.assertEqual(self.motivo(self.p("m"), radici_tsa=radici), "marca_non_valida")
+
+    # ---- renewal: link n judged on the day of link n+1, the last link on the day of adesso
+
+    def catena(self, *anelli):
+        """A renewal document over FIRMA: each link (tsa, certi, time), link 0 over the imprint of rule 2."""
+        testo, digest = None, longterm.digest_of_bytes(cbor.dumps(self.FIRMA))
+        for tsa, certi, quando in anelli:
+            imprint = None if testo is None else longterm.next_imprint(testo, digest, "sha512")
+            testo = tm._link(testo, self.token(tsa, certi, quando, imprint))
+        return testo.encode("ascii")
+
+    def rinnovo(self, dati, radici, adesso):
+        try:
+            return tm.verifica_rinnovo(dati, self.FIRMA, radici, adesso)
+        except tm.MarcaError as e:
+            return e.motivo, e.dettaglio
+
+    def due_percorsi(self):
+        ca2 = T.certificato("root rsa", ca=True, chiave=self.chiave(2048))
+        i2 = T.certificato("intermediate rsa", ca2, ca=True)
+        rsa2048 = (T.certificato("tsa rsa", i2), [i2[1]])
+        ec_ = (self.tsa, [self.inter[1]])
+        return tm.carica_radici(T.pem(ca2[1], self.ca[1])), rsa2048, ec_
+
+    def test_renewal_link_judged_on_the_day_of_the_next(self):
+        radici, rsa2048, ec_ = self.due_percorsi()
+        rinnovato_2028 = _giorno(2028, 6, 1)
+        ok = self.rinnovo(self.catena(rsa2048 + (IAT,), ec_ + (rinnovato_2028,)), radici, _giorno(2030, 6, 1))
+        self.assertEqual((ok["links"], ok["renew_by"]), (2, 2035))
+        self.assertEqual(self.rinnovo(self.catena(rsa2048 + (IAT,), ec_ + (ULTIMO_2048,)), radici, _giorno(2030, 6, 1))
+                         ["links"], 2)
+        # link 1 on RSA-2048 too: on 2030 its own keys are judged on the day of adesso
+        self.assertEqual(self.rinnovo(self.catena(rsa2048 + (IAT,), rsa2048 + (rinnovato_2028,)), radici,
+                                      _giorno(2030, 6, 1)), ("rinnovo_non_valido", "expired: links[1]"))
+        for quando in (PRIMO_SENZA, _giorno(2029, 6, 1)):
+            with self.subTest(quando=quando):
+                self.assertEqual(self.rinnovo(self.catena(rsa2048 + (IAT,), ec_ + (quando,)), radici,
+                                              _giorno(2030, 6, 1)), ("rinnovo_non_valido", "renewed_too_late: links[0]"))
+
+    def test_renewal_last_link_expired(self):
+        radici, rsa2048, ec_ = self.due_percorsi()
+        dati = self.catena(ec_ + (IAT,), rsa2048 + (_giorno(2027, 6, 1),))
+        r = self.rinnovo(dati, radici, ULTIMO_2048)
+        self.assertEqual((r["links"], r["renew_by"]), (2, 2028))      # RS512 alone gives 2035: the key ends first
+        self.assertIn("renew by the end of 2028", tm.descrivi_rinnovo(r))
+        for adesso in (PRIMO_SENZA, _giorno(2030, 6, 1)):
+            self.assertEqual(self.rinnovo(dati, radici, adesso), ("rinnovo_non_valido", "expired: links[1]"))
+        # a path of RSA-3072 (anchor) and RSA-2048 (signer): the earliest end of its keys
+        ca3 = T.certificato("root 3072", ca=True, chiave=self.chiave(3072))
+        misto = tm.carica_radici(T.pem(ca3[1], self.ca[1]))
+        r = self.rinnovo(self.catena(ec_ + (IAT,), (T.certificato("tsa 2048", ca3, chiave=self.chiave(2048)), [],
+                                                    _giorno(2027, 6, 1))), misto, ULTIMO_2048)
+        self.assertEqual(r["renew_by"], 2028)
+        uno = self.catena(rsa2048 + (IAT,))
+        self.assertEqual(self.rinnovo(uno, radici, ULTIMO_2048)["renew_by"], 2028)
+        self.assertEqual(self.rinnovo(uno, radici, PRIMO_SENZA), ("rinnovo_non_valido", "expired: links[0]"))
+
+    def test_renewal_weak_twin_skipped(self):
+        """link 0 under twin anchors (RSA-2048 first): renewed on 2029-06-01, the path through RSA-3072 is chosen"""
+        debole = T.certificato("root twin", ca=True, chiave=self.chiave(2048))
+        forte = T.certificato("root twin", ca=True, chiave=self.chiave(3072))
+        k = ec.generate_private_key(ec.SECP256R1())
+        sd, sf = (T.certificato("intermediate twin", x, ca=True, chiave=k) for x in (debole, forte))
+        tsa = T.certificato("tsa twin", sd)
+        radici = tm.carica_radici(T.pem(debole[1], forte[1], self.ca[1]))
+        ec_ = (self.tsa, [self.inter[1]], _giorno(2029, 6, 1))
+        r = self.rinnovo(self.catena((tsa, [sd[1], sf[1]], IAT), ec_), radici, _giorno(2030, 6, 1))
+        self.assertEqual(r["links"], 2)
+        self.assertEqual(self.rinnovo(self.catena((tsa, [sd[1]], IAT), ec_), radici, _giorno(2030, 6, 1)),
+                         ("rinnovo_non_valido", "renewed_too_late: links[0]"))
+        # the twin under a P-384 anchor signs with SHA-256, a signature the registry does not name: on the day of
+        # link 1 the only admitted path has no name, and the reason is the one of the core
+        p384 = T.certificato("root twin", ca=True, chiave=ec.generate_private_key(ec.SECP384R1()))
+        sp = T.certificato("intermediate twin", p384, ca=True, chiave=k)
+        radici = tm.carica_radici(T.pem(debole[1], p384[1], self.ca[1]))
+        self.assertEqual(self.rinnovo(self.catena((tsa, [sd[1], sp[1]], IAT), ec_), radici, _giorno(2030, 6, 1)),
+                         ("rinnovo_non_valido", "bad_stamp: links[0]"))
+
+
 
 @unittest.skipUnless(shutil.which("openssl"), "no openssl on PATH")
 class TestOpenssl(Base):
@@ -716,7 +916,7 @@ class TestRenewal(Base):
                 kind = "rfc3161"
                 if tok == "drand":       # a token that holds, under a kind that is not rfc3161
                     kind, tok = tok, T.token(T.tstinfo(imprint, IAT), self.tsa, [self.inter[1]])
-                self.assertIsInstance(tm.verifica_token(tok, self.firma0(self.c), self.radici), tm.Marca)   # rule 6 passes
+                self.assertIsInstance(tm.verifica_token(tok, self.firma0(self.c), self.radici, IAT), tm.Marca)   # rule 6
                 r = controlla(kind, tok, "sha512", imprint)
                 self.assertEqual(r if r is None else r[1], atteso)
                 if atteso:

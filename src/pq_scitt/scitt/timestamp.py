@@ -15,7 +15,7 @@ import re
 import shutil
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 from typing import List, NamedTuple, Optional
 
@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import ExtensionOID, NameOID
 
-from pq_scitt._nucleo import longterm
+from pq_scitt._nucleo import longterm, openssl as nucleo_openssl, registry as nucleo_registry
 from pq_scitt.scitt import cbor
 
 MAX_TOKEN = 1 << 20
@@ -305,18 +305,38 @@ def _estensione(c: x509.Certificate, oid):
         return None
 
 
-def _problema_chiave(c: x509.Certificate) -> Optional[str]:
-    """Rule 6 for the key of every issuer of the path, the anchor included (0.4.0; until then only the TSA's own key,
-    in _firma_tsa, was held to it): RSA of 2048 bits or more, or ECDSA on a curve of CURVE."""
+def _giorno(t) -> str:
+    """The UTC day "YYYY-MM-DD" of `t`, seconds since 1970 up to the end of 9999 (not fromtimestamp: Windows stops at
+    the year 3000)."""
+    if type(t) is not int or not 0 <= t <= longterm.MAX_TIME:
+        raise _no("adesso: an integer of seconds from 1970 to 9999")
+    return (date(1970, 1, 1) + timedelta(days=t // 86400)).isoformat()
+
+
+def _problema_chiave(c: x509.Certificate, giorno: str) -> Optional[str]:
+    """Rule 6 for the key of every certificate of the path, the signer's and the anchor's included (0.4.0; until then
+    only the TSA's own key, in _firma_tsa, was held to it), judged on the day `giorno`: RSA of 2048 bits or more, or
+    ECDSA on a curve of CURVE (what _firma_tsa and _nome_firma read), AND admitted on that day by
+    path_key_problem of omega-nucleo-comune 0.8.0 (RSA of 3000 bits or more, of 1900 to 2999 bits before 2029-01-01,
+    exponent odd with 2^16 < e < 2^256)."""
     try:
         pub = c.public_key()
     except (UnsupportedAlgorithm, ValueError):
         return "key not admitted"
-    if isinstance(pub, rsa.RSAPublicKey) and pub.key_size >= 2048:
-        return None
-    if isinstance(pub, ec.EllipticCurvePublicKey) and pub.curve.name in CURVE:
-        return None
-    return "key not admitted (RSA of 2048 bits or more, or ECDSA on P-256, P-384 or P-521)"
+    if not (isinstance(pub, rsa.RSAPublicKey) and pub.key_size >= 2048
+            or isinstance(pub, ec.EllipticCurvePublicKey) and pub.curve.name in CURVE):
+        return "key not admitted (RSA of 2048 bits or more, or ECDSA on P-256, P-384 or P-521)"
+    p = nucleo_openssl.path_key_problem([c.public_bytes(Encoding.DER)], at=giorno)
+    return None if p is None else "key not admitted on %s (%s)" % (giorno, p[0])
+
+
+def _fine_chiavi(certi) -> Optional[str]:
+    """The first day on which a key of `certi` is no longer admitted (registry.key_size_until of the core), None when
+    none has an end. Of the keys _problema_chiave takes, only RSA has a day."""
+    fini = [nucleo_registry.key_size_until("RSA", pub.key_size) for pub in (c.public_key() for c in certi)
+            if isinstance(pub, rsa.RSAPublicKey)]
+    fini = [f for f in fini if f is not None]
+    return min(fini) if fini else None
 
 
 def _problema_cert(c: x509.Certificate, quando: Fraction) -> Optional[str]:
@@ -336,7 +356,7 @@ def _problema_cert(c: x509.Certificate, quando: Fraction) -> Optional[str]:
     return None
 
 
-def _problema_ca(c: x509.Certificate, sotto: int, ancora: bool) -> Optional[str]:
+def _problema_ca(c: x509.Certificate, sotto: int, ancora: bool, giorno: str) -> Optional[str]:
     """An issuer with `sotto` intermediate certificates below it."""
     bc, ku = _estensione(c, ExtensionOID.BASIC_CONSTRAINTS), _estensione(c, ExtensionOID.KEY_USAGE)
     if bc is None or not bc.value.ca:
@@ -345,12 +365,13 @@ def _problema_ca(c: x509.Certificate, sotto: int, ancora: bool) -> Optional[str]
         return "path length exceeded"
     if ku is not None and not ku.value.key_cert_sign:
         return "keyUsage without keyCertSign"
-    return _problema_chiave(c)
+    return _problema_chiave(c, giorno)
 
 
-def _catena(firmatario, certi, radici, quando: Fraction) -> None:
+def _catena(firmatario, certi, radici, quando: Fraction, giorno: str) -> None:
     """A path from the signer to an anchor (depth first, at most MAX_CATENA issuers); none = MarcaError with the first
-    defect met. Each certificate is tried once: made-up cross-signatures cannot multiply the work."""
+    defect met. Each certificate is tried once: made-up cross-signatures cannot multiply the work. An issuer whose key
+    is not admitted on `giorno` is skipped, so that a weak twin of an issuer is not chosen."""
     ancore = {c.public_bytes(Encoding.DER) for c in radici}
     difetti: List[str] = []
     percorso = []                     # (certificate, its issuer), from the signer's up to the one the anchor signed
@@ -373,7 +394,7 @@ def _catena(firmatario, certi, radici, quando: Fraction) -> None:
                 c.verify_directly_issued_by(e)
             except (InvalidSignature,) + ERRORI_X509:
                 continue
-            p = _problema_ca(e, sotto, der in ancore)
+            p = _problema_ca(e, sotto, der in ancore, giorno)
             if p:
                 difetti.append("issuer certificate %x: %s" % (e.serial_number, p))
                 continue
@@ -461,9 +482,11 @@ def _firma_tsa(firmatario, oid: str, hash_attributi: str, firma: bytes, dati: by
         raise _no("the TSA's key cannot be read (%s)" % type(e).__name__) from None
 
 
-def verifica_token(token: bytes, firma: bytes, radici) -> Marca:
-    """The token stamps `firma` (the raw COSE signature) and comes from a TSA under `radici` (rules 2 and 6)."""
-    return _verifica(token, lambda nome: impronta(firma, nome), radici)[0]
+def verifica_token(token: bytes, firma: bytes, radici, adesso: Optional[int] = None) -> Marca:
+    """The token stamps `firma` (the raw COSE signature) and comes from a TSA under `radici` (rules 2 and 6); the keys
+    of its path are judged on the day of `adesso` (seconds; default: the clock)."""
+    giorno = _giorno(int(time.time()) if adesso is None else adesso)
+    return _verifica(token, lambda nome: impronta(firma, nome), radici, giorno)[0]
 
 
 def _apri(token: bytes):
@@ -494,11 +517,14 @@ def _apri(token: bytes):
     return tst, elenco, certi_nodi, resto
 
 
-def _verifica(token: bytes, impronta_di, radici):
+def _verifica(token: bytes, impronta_di, radici, giorno: Optional[str]):
     """→ (Marca, registry names of the token's signature and of every certificate up to the anchor, None for a
-    signature the registry does not name). `impronta_di(hash name)`: the imprint the token must carry."""
+    signature the registry does not name, the certificates whose keys rule 6 judged). `impronta_di(hash name)`: the
+    imprint the token must carry. `giorno`: the day the keys are judged on; None = the day of the token's time."""
     tst, elenco, certi_nodi, resto = _apri(token)
     nome, atteso, quando, accuratezza, tsa = _tstinfo(tst)
+    if giorno is None:
+        giorno = _giorno(max(0, min(math.floor(quando), longterm.MAX_TIME)))
     if atteso != impronta_di(nome):
         raise MarcaError("marca_impronta", "the token stamps something else (imprint of the receipt's signature)")
 
@@ -537,6 +563,9 @@ def _verifica(token: bytes, impronta_di, radici):
     _ess(attributi, firmatario)
     oid_firma = _algoritmo(si[4], "signatureAlgorithm")
     _firma_tsa(firmatario, oid_firma, h, _ottetti(si[5], "signature"), b"\x31" + si[3].grezzo[1:])   # RFC 5652 §5.4
+    p = _problema_chiave(firmatario, giorno)
+    if p:
+        raise _no("the TSA's certificate: " + p)
 
     uso = _estensione(firmatario, ExtensionOID.EXTENDED_KEY_USAGE)
     if uso is None or not uso.critical or [o.dotted_string for o in uso.value] != [OID_EKU_TEMPO]:
@@ -547,12 +576,12 @@ def _verifica(token: bytes, impronta_di, radici):
     if tsa is not None and (len(tsa) != 1 or tsa[0].tag != 0xA4
                             or tsa[0].valore != firmatario.subject.public_bytes()):
         raise _no("TSTInfo.tsa is not the signer (RFC 3161 §2.4.2)")
-    percorso = _catena(firmatario, certi, list(radici), quando)
+    percorso = _catena(firmatario, certi, list(radici), quando, giorno)
     nomi = [str(v.value) for o in (NameOID.ORGANIZATION_NAME, NameOID.COMMON_NAME)
             for v in firmatario.subject.get_attributes_for_oid(o)]
     algoritmi = [_nome_firma(oid_firma, firmatario.public_key(), h)] + [
         _nome_firma(c.signature_algorithm_oid.dotted_string, e.public_key()) for c, e in percorso]
-    return Marca(quando, accuratezza, nome, ", ".join(nomi)), algoritmi
+    return Marca(quando, accuratezza, nome, ", ".join(nomi)), algoritmi, [firmatario] + [e for _, e in percorso]
 
 
 # ------------------------------------------------------------------ renewal (omega-renewal/1 of omega-nucleo-comune)
@@ -564,29 +593,63 @@ KIND = "rfc3161"
 def controlla_marca(radici):
     """The `check_stamp` of longterm.verify_renewal: a token of a TSA under `radici` over `imprint` with the hash of
     its link → (T of rule 7, registry names of its signatures), or None when it does not hold or a name is missing.
-    `radici`: a list (carica_radici)."""
+    `radici`: a list (carica_radici). The keys of the path are judged on the day of the token's own time."""
+    return _controllo(radici, None, [])
+
+
+def _controllo(radici, giorni, visti: list):
+    """check_stamp; `giorni[n]`: the day the keys of the n-th call are judged on (None: the token's own day). `visti`
+    gets one entry per call, in order: (T, certificates whose keys were judged), or None when the token did not hold."""
 
     def check_stamp(kind, token, nome, imprint):
+        n = len(visti)
+        visti.append(None)
         if kind != KIND:
             return None
         try:
-            m, algoritmi = _verifica(token, lambda h: imprint if h == nome else None, radici)
+            m, algoritmi, certi = _verifica(token, lambda h: imprint if h == nome else None, radici,
+                                            None if giorni is None else giorni[n])
         except MarcaError:
             return None
+        visti[n] = (m.entro, certi)
         return None if None in algoritmi else (m.entro, tuple(algoritmi))
     return check_stamp
 
 
 def verifica_rinnovo(dati: bytes, firma: bytes, radici, adesso: Optional[int] = None) -> dict:
     """The renewal document `dati` over `firma` (its link 0 stamps it as rule 2 does), at the time `adesso` (default:
-    the clock) → the dict of longterm.verify_renewal; refused = MarcaError rinnovo_non_valido."""
+    the clock) → the dict of longterm.verify_renewal; refused = MarcaError rinnovo_non_valido.
+
+    Rule 6 on a renewal (0.4.0): the keys of the path of link n are judged on the day of the time of link n+1 (its proof
+    of existence), those of the last link on the day of `adesso`. longterm.verify_renewal does not give check_stamp
+    that day, so the document is verified twice: first with each link's keys judged on its own day (a key not
+    admitted then is admitted on no later day), which gives the times; then with the days those times give, so that the
+    path chosen is one admitted on its day. `renew_by` is no later than the last year in which every key of the last
+    link's path is admitted."""
+    adesso = int(time.time()) if adesso is None else adesso
     try:
-        return longterm.verify_renewal(dati.decode("utf-8"), longterm.digest_of_bytes(cbor.dumps(firma)),
-                                       controlla_marca(radici), int(time.time()) if adesso is None else adesso)
+        testo, digest = dati.decode("utf-8"), longterm.digest_of_bytes(cbor.dumps(firma))
+        visti: list = []
+        longterm.verify_renewal(testo, digest, _controllo(radici, None, visti), adesso)
+        giorni = [_giorno(t) for t, _ in visti[1:]] + [_giorno(adesso)]
+        visti = []
+        try:
+            r = longterm.verify_renewal(testo, digest, _controllo(radici, giorni, visti), adesso)
+        except longterm.RenewalRefused:
+            n = visti.index(None) if None in visti else -1
+            if n < 0:
+                raise
+            raise MarcaError("rinnovo_non_valido", "%s: links[%d]" % (
+                "expired" if n == len(giorni) - 1 else "renewed_too_late", n)) from None
     except UnicodeDecodeError:
         raise MarcaError("rinnovo_non_valido", "json: document") from None
     except longterm.RenewalRefused as e:
         raise MarcaError("rinnovo_non_valido", str(e)) from None
+    fine = _fine_chiavi(visti[-1][1])
+    if fine is not None:
+        anno = (date.fromisoformat(fine) - timedelta(days=1)).year
+        r["renew_by"] = anno if r["renew_by"] is None else min(r["renew_by"], anno)
+    return r
 
 
 def _rinnovo_di(cartella: str):

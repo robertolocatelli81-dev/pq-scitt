@@ -3,15 +3,21 @@
 """A check made by the openssl program: its answer, or NotRun. The rule is README.md, "A check by openssl".
 
 Unified from ap2-evidence-pack `_run_openssl`, `_crashed`, `_anchors_above` (commit ec5e608), omega-evidence
-`_tsa_keyid.anchors_above` (dac3d5b) and agent-payment-chain `apc_registry._signing_cas` (498b715); DIFFERENZE.md."""
+`_tsa_keyid.anchors_above` (dac3d5b) and agent-payment-chain `apc_registry._signing_cas` (498b715); DIFFERENZE.md.
+The keys of a path (rule 6, 0.8.0): after pq-scitt `_problema_chiave` (df7d15e), read here from the DER."""
+import base64
+import binascii
+import datetime
 import os
 import re
 import subprocess
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .programs import run_program, which_absolute
+from .registry import NEVER, key_size_until
 
-CHAIN = ("-auth_level", "1", "-propquery", "")   # for `verify` and `ts -verify`; rule 2
+CHAIN = ("-auth_level", "2", "-propquery", "")   # for `verify` and `ts -verify`; rules 2 and 6 (level 1 until 0.7.0)
+LOOSE = ("-auth_level", "1", "-propquery", "")   # rule 2 alone: only on certificates rule 6 has judged, and its second run
 PATHS = 256   # the paths anchors_above tries, at most: cross-signed CAs multiply them
 NOT_RUN = ("absent", "not_started", "timeout", "crashed", "unknown_option", "no_answer")
 # LibreSSL 4.4.1 writes its usage alone; without its configuration file, as ld.so, it writes a line of its own first
@@ -70,8 +76,12 @@ WEAK_DIGESTS = {"1.2.840.113549.2.2": "MD2", "1.2.840.113549.2.4": "MD4", "1.2.8
                 "1.3.14.3.2.26": "SHA-1"}
 # the digests a token's signature may be made over: a closed list, SHA-2 (FIPS 180-4) and SHA-3 (FIPS 202). Anything else
 # is a reason, a name of WEAK_DIGESTS or not: openssl also reads a signature identifier there as its digest
-# (sha1WithRSAEncryption as SHA-1, md5WithRSAEncryption as MD5; measured with OpenSSL 3.0.22 on 2026-12-17)
-SIGNER_DIGESTS = frozenset("2.16.840.1.101.3.4.2.%d" % n for n in range(1, 11))
+# (sha1WithRSAEncryption as SHA-1, md5WithRSAEncryption as MD5; measured with OpenSSL 3.0.22 on 2026-12-17).
+# identifier -> (name, bits): the name and bits of registry.KEY_SIZES, which give the day each is admitted until (0.8.0)
+SIGNER_DIGESTS = {"2.16.840.1.101.3.4.2.%d" % n: v for n, v in (
+    (1, ("SHA-256", 256)), (2, ("SHA-384", 384)), (3, ("SHA-512", 512)), (4, ("SHA-224", 224)),
+    (5, ("SHA-512/224", 224)), (6, ("SHA-512/256", 256)), (7, ("SHA3-224", 224)), (8, ("SHA3-256", 256)),
+    (9, ("SHA3-384", 384)), (10, ("SHA3-512", 512)))}
 
 
 def _der_items(buf: bytes) -> List[Tuple[int, bytes]]:
@@ -111,11 +121,13 @@ def _oid(v: bytes) -> str:
     return ".".join(str(a) for a in [first, arcs[0] - 40 * first] + arcs[1:])
 
 
-def weak_token_signature(reply: bytes) -> Optional[str]:
+def weak_token_signature(reply: bytes, *, at: str) -> Optional[str]:
     """Rule 5: why the token's own signature is not taken, or None. A SignerInfo whose digestAlgorithm is not one of
-    SIGNER_DIGESTS (MD2, MD4, MD5 and SHA-1 are named) is a reason, and so is a token whose SignerInfos are not read as
-    DER here. `reply` is a TimeStampResp
+    SIGNER_DIGESTS (MD2, MD4, MD5 and SHA-1 are named), or is one not admitted on the day `at` ("YYYY-MM-DD", the day of
+    the check or of a proof of existence: SHA-224 before 2029-01-01, SHA-512/224 and SHA3-224 on no day), is a reason,
+    and so is a token whose SignerInfos are not read as DER here. `reply` is a TimeStampResp
     (RFC 3161 §2.4.2); a reply without a token is left to its status (None)."""
+    _day(at)
     try:
         top = _der_items(bytes(reply))
         if len(top) != 1 or top[0][0] != 0x30:
@@ -138,6 +150,13 @@ def weak_token_signature(reply: bytes) -> Optional[str]:
             if oid not in SIGNER_DIGESTS:
                 return ("the token's signature is made over %s (SignerInfo digestAlgorithm)"
                         % WEAK_DIGESTS.get(oid, "the algorithm " + oid))
+            until = key_size_until(*SIGNER_DIGESTS[oid])
+            if until == NEVER:
+                return ("the token's signature is made over %s (SignerInfo digestAlgorithm), admitted on no day"
+                        % SIGNER_DIGESTS[oid][0])
+            if until is not None and at >= until:
+                return ("the token's signature is made over %s (SignerInfo digestAlgorithm), admitted before %s"
+                        % (SIGNER_DIGESTS[oid][0], until))
     except ValueError:
         return "the token's SignerInfo is not read"
     return None
@@ -192,3 +211,166 @@ def anchors_above(cert: str, ca_file: str, options: Sequence[str], folder: str,
             if verify(anchors, cert, options) == 0:   # the path ends at a root
                 return anchors if len(below) + 1 < len(certs) else None
     return None
+
+
+# rule 6 (0.8.0): the keys a certificate of a path may hold. ECCG Agreed Cryptographic Mechanisms v3.0 (December 2026),
+# sections 4 and 5.2; ETSI TS 119 312 V2.1.1 (2026-06), clause 6.2; RFC 8017, RFC 4055, RFC 5480, RFC 5639, RFC 8410,
+# RFC 9881, RFC 9909
+_RSA = {"1.2.840.113549.1.1.1": ("RSA", ((0x05, b""),)),     # rsaEncryption: parameters NULL
+        "1.2.840.113549.1.1.10": ("RSA-PSS", None)}             # id-RSASSA-PSS: none, or RSASSA-PSS-params
+_CURVES = {"1.2.840.10045.3.1.7": 32, "1.3.132.0.34": 48, "1.3.132.0.35": 66,       # P-256, P-384, P-521
+           "1.3.36.3.3.2.8.1.1.7": 32, "1.3.36.3.3.2.8.1.1.11": 48, "1.3.36.3.3.2.8.1.1.13": 64}   # brainpool r1
+_RAW = {"1.3.101.112": 32, "1.3.101.113": 57,                                         # Ed25519, Ed448
+        "2.16.840.1.101.3.4.3.17": 1312, "2.16.840.1.101.3.4.3.18": 1952, "2.16.840.1.101.3.4.3.19": 2592,   # ML-DSA
+        # pure SLH-DSA, SHA2 and SHAKE, 192s, 192f, 256s, 256f
+        **{"2.16.840.1.101.3.4.3.%d" % n: size for n, size in ((22, 48), (23, 48), (24, 64), (25, 64),
+                                                                (28, 48), (29, 48), (30, 64), (31, 64))}}
+KEY_REASONS = ("weak_key", "not_read")
+NOT_READ = ("not_read", "its key is not read")
+ADMITTED = ("RSA of 3000 bits or more (1900 to 2999 bits before 2029-01-01), ECDSA on P-256, P-384, P-521 or "
+            "brainpoolP256r1/P384r1/P512r1, Ed25519, Ed448, ML-DSA, or SLH-DSA of 192 or 256 bits")
+
+
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _day(at: str) -> None:
+    """`at`, a day "YYYY-MM-DD" of the calendar from 1970; else TypeError (not a str: re says so) or ValueError"""
+    if not _DAY.fullmatch(at) or at < "1970-01-01":
+        raise ValueError("at is a day, YYYY-MM-DD, from 1970")
+    datetime.date.fromisoformat(at)   # ValueError for a day the calendar does not have
+
+
+def _key(der: bytes, at: str) -> Optional[Tuple[str, str]]:
+    """Rule 6 for one certificate (DER) on the day `at`: None, or (reason, what)."""
+    try:
+        cert = _der_items(der)
+        tbs = _der_items(cert[0][1]) if len(cert) == 1 and cert[0][0] == 0x30 else []
+        tbs = _der_items(tbs[0][1]) if len(tbs) == 3 and tbs[0][0] == 0x30 else []
+        pos = 6 if tbs and tbs[0][0] == 0xA0 else 5   # [0] version, serial, signature, issuer, validity, subject
+        spki = tbs[pos]   # IndexError when it is not there
+        spki = _der_items(spki[1]) if spki[0] == 0x30 else []
+        if len(spki) != 2 or spki[0][0] != 0x30 or spki[1][0] != 0x03 or spki[1][1][:1] != b"\x00":
+            return NOT_READ
+        alg, pub = _der_items(spki[0][1]), spki[1][1][1:]
+        if not alg or alg[0][0] != 0x06:
+            return NOT_READ
+        oid, params = _oid(alg[0][1]), tuple(alg[1:])
+    except (ValueError, IndexError):
+        return NOT_READ
+    weak = ("weak_key", "its key is not admitted (%s)" % ADMITTED)
+    if oid in _RSA:
+        family, need = _RSA[oid]
+        if params != need if need else len(params) > 1 or params and params[0][0] != 0x30:
+            return weak   # rsaEncryption: NULL; RSASSA-PSS: none, or RSASSA-PSS-params (RFC 4055 3.1)
+        try:
+            ne = _der_items(pub)
+            ne = _der_items(ne[0][1]) if len(ne) == 1 and ne[0][0] == 0x30 else []   # RSAPublicKey, RFC 8017 A.1.1
+        except ValueError:
+            ne = []
+        if [t for t, _ in ne] != [0x02, 0x02] or not ne[0][1] or not ne[1][1]:
+            return NOT_READ
+        if (ne[0][1][0] | ne[1][1][0]) & 0x80:
+            return weak   # a negative INTEGER
+        n, e = int.from_bytes(ne[0][1], "big"), int.from_bytes(ne[1][1], "big")
+        until = key_size_until(family, n.bit_length())
+        # TS 119 312 6.2.2.1: e odd, 2^16 < e < 2^256
+        return None if (until is None or at < until) and e % 2 == 1 and 2 ** 16 < e < 2 ** 256 else weak
+    if oid == "1.2.840.10045.2.1":   # id-ecPublicKey, RFC 5480: a named curve only
+        try:
+            size = _CURVES.get(_oid(params[0][1])) if len(params) == 1 and params[0][0] == 0x06 else None
+        except ValueError:
+            return NOT_READ
+        if size is None:
+            return weak   # another curve, explicit parameters (RFC 5480 2.1.1: MUST NOT), none
+        return None if (len(pub) == 1 + 2 * size and pub[:1] == b"\x04"
+                        or len(pub) == 1 + size and pub[:1] in (b"\x02", b"\x03")) else weak
+    if oid in _RAW:
+        return None if not params and len(pub) == _RAW[oid] else weak
+    return weak
+
+
+def path_key_problem(certs: Sequence[bytes], *, at: str) -> Optional[Tuple[str, str]]:
+    """Rule 6: None when the key of every certificate of `certs` (DER, the path from the signer to its anchor, anchor
+    included) is admitted; else (reason, message) for the first that is not, reason one of KEY_REASONS: `weak_key`, a key
+    outside the list, is indeterminate without a proof of existence (ETSI EN 319 102-1 V1.4.1, 5.2.8.4.1); `not_read`
+    a certificate whose key is not read. `at`, "YYYY-MM-DD", is the day the keys are judged on: the day of the check, or
+    the day of a proof of existence (the time of the next link of an omega-renewal/1 chain)."""
+    _day(at)
+    for i, c in enumerate(certs):
+        if not isinstance(c, (bytes, bytearray)):
+            raise TypeError("certs is a sequence of DER bytes")
+        bad = _key(bytes(c), at)
+        if bad:
+            return bad[0], "certificate %d of the path: %s" % (i, bad[1])
+    return None
+
+
+def admitted_certificates(pem: bytes, *, at: str) -> Tuple[bytes, List[str]]:
+    """Rule 6, on the day `at`: the PEM of the certificates of `pem` whose key is admitted, in their order, and the
+    reasons of the blocks left out (one reason and nothing kept, when `pem` holds a block that is not a certificate:
+    rule 4)."""
+    _day(at)
+    blocks = _certificates(pem)
+    kept, out = [], []
+    if not blocks:
+        return b"", ["not a file of certificates alone"]
+    for b in blocks:
+        try:
+            der = base64.b64decode(b"".join(b.split(b"\n")[1:-1]).replace(b"\r", b"").replace(b" ", b"").replace(b"\t", b""),
+                                   validate=True)
+        except (binascii.Error, ValueError):   # a character outside base64: openssl does not read the block either
+            der = b""
+        bad = _key(der, at)
+        if bad:
+            out.append(bad[0])
+        else:
+            kept.append(b)
+    return b"\n".join(kept) + (b"\n" if kept else b""), out
+
+
+def _tlv(tag: int, v: bytes) -> bytes:
+    n = len(v)
+    if n < 0x80:
+        return bytes([tag, n]) + v
+    k = (n.bit_length() + 7) // 8
+    return bytes([tag, 0x80 | k]) + n.to_bytes(k, "big") + v
+
+
+def token_with_admitted_certificates(reply: bytes, *, at: str) -> Optional[Tuple[bytes, List[str]]]:
+    """Rule 6, on the day `at`: the TimeStampResp `reply` with only the certificates of its token whose key is admitted
+    (the field `certificates` of SignedData, RFC 5652 5.1, is under no signature), and the reasons of those left out; a reply
+    without a token as it is; None when the reply is not read as DER."""
+    _day(at)
+    try:
+        top = _der_items(bytes(reply))
+        if len(top) != 1 or top[0][0] != 0x30:
+            return None
+        kids = _der_items(top[0][1])
+        if len(kids) == 1:
+            return bytes(reply), []
+        ci = _der_items(kids[1][1]) if len(kids) == 2 and kids[1][0] == 0x30 else []
+        sd = _der_items(ci[1][1]) if len(ci) == 2 and ci[1][0] == 0xA0 else []
+        sd = _der_items(sd[0][1]) if len(sd) == 1 and sd[0][0] == 0x30 else []
+        if len(sd) < 4:
+            return None
+        out: List[str] = []
+        for i, (tag, val) in enumerate(sd):
+            if tag != 0xA0:
+                continue
+            kept = []
+            for t, c in _der_items(val):
+                bad = _key(_tlv(t, c), at) if t == 0x30 else ("not_read", "")   # other CertificateChoices: no X.509 key
+                if bad:
+                    out.append(bad[0])
+                else:
+                    kept.append(_tlv(t, c))
+            sd[i] = (tag, b"".join(kept))
+        sd = [(t, v) for t, v in sd if t != 0xA0 or v]
+    except ValueError:
+        return None
+
+    def cat(els: List[Tuple[int, bytes]]) -> bytes:
+        return b"".join(_tlv(t, v) for t, v in els)
+    token = _tlv(0x30, cat(ci[:1]) + _tlv(0xA0, _tlv(0x30, cat(sd))))
+    return _tlv(0x30, cat(kids[:1]) + token), out
