@@ -24,7 +24,8 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    P-521 with SHA-256, SHA-384 or SHA-512; the certificate has the critical extended key usage time-stamping and no
    other. The chain goes from the signer to an anchor of `--tsa-ca` through the certificates of the token; every
    certificate below the anchor is valid **at the time of the token**, not today; issuers are CAs that may sign
-   certificates, within their path length (each certificate is tried once: a chain built to be met again at another
+   certificates, within their path length, with a key of the same kinds as the TSA's (RSA of 2048 bits or more, or
+   ECDSA on P-256, P-384 or P-521; since 0.4.0, the anchor included: 0.3.0 checked only the TSA's key) (each certificate is tried once: a chain built to be met again at another
    length can be refused); a critical extension outside basicConstraints, keyUsage and extKeyUsage, or
    name constraints, is refused because this verifier does not apply them. An anchor is an issuer: the TSA's own
    certificate given as an anchor is not accepted, and the validity of an anchor is not checked. The certificates are

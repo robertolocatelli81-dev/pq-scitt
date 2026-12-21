@@ -305,6 +305,20 @@ def _estensione(c: x509.Certificate, oid):
         return None
 
 
+def _problema_chiave(c: x509.Certificate) -> Optional[str]:
+    """Rule 6 for the key of every issuer of the path, the anchor included (0.4.0; until then only the TSA's own key,
+    in _firma_tsa, was held to it): RSA of 2048 bits or more, or ECDSA on a curve of CURVE."""
+    try:
+        pub = c.public_key()
+    except (UnsupportedAlgorithm, ValueError):
+        return "key not admitted"
+    if isinstance(pub, rsa.RSAPublicKey) and pub.key_size >= 2048:
+        return None
+    if isinstance(pub, ec.EllipticCurvePublicKey) and pub.curve.name in CURVE:
+        return None
+    return "key not admitted (RSA of 2048 bits or more, or ECDSA on P-256, P-384 or P-521)"
+
+
 def _problema_cert(c: x509.Certificate, quando: Fraction) -> Optional[str]:
     """A certificate below the anchor."""
     dal, fino = (x.timestamp() for x in (c.not_valid_before_utc, c.not_valid_after_utc))
@@ -331,7 +345,7 @@ def _problema_ca(c: x509.Certificate, sotto: int, ancora: bool) -> Optional[str]
         return "path length exceeded"
     if ku is not None and not ku.value.key_cert_sign:
         return "keyUsage without keyCertSign"
-    return None
+    return _problema_chiave(c)
 
 
 def _catena(firmatario, certi, radici, quando: Fraction) -> None:

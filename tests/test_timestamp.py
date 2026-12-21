@@ -236,6 +236,18 @@ class TestToken(Base):
     def tst(self, quando=IAT, **kw):
         return T.tstinfo(tm.impronta(self.FIRMA, "sha512"), quando, **kw)
 
+    def test_weak_key_of_an_anchor(self):
+        """0.4.0: the key of every issuer, the anchor included, is RSA of 2048 bits or more or ECDSA on a curve of
+        rule 6; until 0.3.0 only the TSA's own key was checked."""
+        debole = T.certificato("weak root", ca=True, chiave=rsa.generate_private_key(65537, 1024))
+        inter = T.certificato("intermediate", debole, ca=True)
+        tok = T.token(self.tst(), T.certificato("tsa", inter), [inter[1]])
+        self.assertEqual(self.esito(tok, tm.carica_radici(T.pem(debole[1]))), "marca_non_valida")
+        forte = T.certificato("root", ca=True, chiave=rsa.generate_private_key(65537, 2048))
+        inter2 = T.certificato("intermediate", forte, ca=True)
+        tok2 = T.token(self.tst(), T.certificato("tsa", inter2), [inter2[1]])
+        self.assertIsInstance(self.esito(tok2, tm.carica_radici(T.pem(forte[1]))), tm.Marca)   # positive: 2048 holds
+
     def esito(self, tok, radici=None):
         try:
             return tm.verifica_token(tok, self.FIRMA, self.radici if radici is None else radici)
@@ -298,6 +310,8 @@ class TestToken(Base):
                                  "marca_non_valida"),
             "expired at genTime": (T.token(self.tst(), breve, i), "marca_non_valida"),
             "intermediate expired": (sotto(fino=IAT - 1), "marca_non_valida"),
+            "intermediate RSA 1024": (sotto(chiave=rsa.generate_private_key(65537, 1024)), "marca_non_valida"),
+            "intermediate on secp256k1": (sotto(chiave=ec.generate_private_key(ec.SECP256K1())), "marca_non_valida"),
             "intermediate not a CA": (sotto(ca=False, eku=()), "marca_non_valida"),
             "intermediate without keyCertSign": (sotto(ku_ca=False), "marca_non_valida"),
             "name constraints": (sotto(altre=[(vincoli, False)]), "marca_non_valida"),
