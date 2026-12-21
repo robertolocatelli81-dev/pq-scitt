@@ -3,7 +3,7 @@
 ## 0.4.0 (2026-12-21): composite signature, renewal of the time-stamp, omega-nucleo-comune 0.8.0
 
 - 0.3.1 was never released: its entries below come out with 0.4.0.
-- CI: OpenBao 2.7.4 (from 2.7.3: eight security fixes of the server, GHSA-6746-jjxj-w8mv and others, in the
+- CI: OpenBao 2.7.4 (from 2.7.3: nine security entries in its release notes, seven advisories, GHSA-6746-jjxj-w8mv and others, in the
   Transit server of the KMS tests only; sha256 from its checksums.txt, equal to the digests GitHub gives for the six
   files), SoftHSM2 at commit ad79831a (still 2.7.0; built for the Windows HSM tests), the check of the pinned sources
   at omega-nucleo-comune 7f2abea; the runner's Microsoft package list is removed before apt-get update. None of them
