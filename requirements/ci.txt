@@ -227,9 +227,9 @@ slh-dsa==0.2.5 \
     --hash=sha256:f7c7dab477a18460b392b5124649f2e0b9356ce3aa12edcf122ad93faa69227b \
     --hash=sha256:fcb4eab246b56d1c352be9b657c30d2f56d6cf5e098f1da4b11d9029fd21b813
 # scitt-cose 0.6.0: requires_python=>=3.9, 2 files
-scitt-cose==0.6.0 \
-    --hash=sha256:00aa2ea18d00bca55762398be1215efc5798d346804751237c2847e2fc5fc687 \
-    --hash=sha256:0821d8fde0e9b4c350c76a2cbd64c4f42f905ea27411093038f1310e93b894d7
+scitt-cose==0.7.0 \
+    --hash=sha256:398f8e77f777b63ee3e0eab06b7c97b39d2699fecdc056598867a7c8ded3de8d \
+    --hash=sha256:ddfafcd630a106ed45c4515a4cdf39ab23f976e15a9a47f3049115c69150c572
 # cbor2 6.3.0: requires_python=>=3.10, 66 files
 cbor2==6.3.0 \
     --hash=sha256:0078f68b5a652bf391cb03f8a25a20358faf667bf0bb9ef32d3c1f220ce174f8 \
