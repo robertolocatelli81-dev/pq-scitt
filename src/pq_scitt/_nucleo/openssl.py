@@ -4,15 +4,20 @@
 
 Unified from ap2-evidence-pack `_run_openssl`, `_crashed`, `_anchors_above` (commit ec5e608), omega-evidence
 `_tsa_keyid.anchors_above` (dac3d5b) and agent-payment-chain `apc_registry._signing_cas` (498b715); DIFFERENZE.md.
-The keys of a path (rule 6, 0.8.0): after pq-scitt `_problema_chiave` (df7d15e), read here from the DER."""
+The keys of a path (rule 6, 0.8.0): after pq-scitt `_problema_chiave` (df7d15e), read here from the DER; an EdDSA key is
+a point of the subgroup of order L (0.9.0), by ed25519_order and ed448_order; an RSA key passes the tests of NIST
+SP 800-89 5.3.3 (0.9.0)."""
 import base64
 import binascii
 import datetime
+import functools
+import math
 import os
 import re
 import subprocess
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from . import ed448_order, ed25519_order
 from .programs import run_program, which_absolute
 from .registry import NEVER, key_size_until
 
@@ -225,10 +230,65 @@ _RAW = {"1.3.101.112": 32, "1.3.101.113": 57,                                   
         # pure SLH-DSA, SHA2 and SHAKE, 192s, 192f, 256s, 256f
         **{"2.16.840.1.101.3.4.3.%d" % n: size for n, size in ((22, 48), (23, 48), (24, 64), (25, 64),
                                                                 (28, 48), (29, 48), (30, 64), (31, 64))}}
-KEY_REASONS = ("weak_key", "not_read")
+# 0.9.0: an Ed25519 or Ed448 key off the subgroup of order L. OpenSSL 3.0.22 takes a certificate "signed" under the key
+# 01||0^31 by 01||0^63, by anyone (measured 2026-12-22): no proof of existence saves it, unlike weak_key
+_POINT = {"1.3.101.112": ("Ed25519", ed25519_order.key_problem), "1.3.101.113": ("Ed448", ed448_order.key_problem)}
+# 0.9.0: an RSA key anyone may sign under, or that is no RSA key: NIST SP 800-89 (November 2006) 5.3.3, tests 3 to 5,
+# and e = 1. OpenSSL 3.0.22 takes a leaf signed under a root whose modulus is a prime (measured 2026-12-22)
+RSA_MAX_BITS = 8192   # over it rsa_key: the time of the tests would be the key maker's to set (1.3 to 1.5 s at 8192)
+# the RSA keys one call tests: the sum of (bits / 1024, rounded up)^3, 512 for a key of 8192 bits, 64 for one of 4096;
+# over it not_read. 200 keys of 8192 bits in the certificates of one token took 288 s (measured 2026-12-22)
+RSA_WORK = 8192
+_ODD_PRIMES = [q for q in range(3, RSA_MAX_BITS // 9 + 1, 2) if all(q % f for f in range(3, math.isqrt(q) + 1, 2))]
+_UNDER_752 = math.prod(q for q in _ODD_PRIMES if q < 752)   # SP 800-89 5.3.3 f): the 132 odd primes from 3 to 751
+KEY_REASONS = ("weak_key", "not_read", "eddsa_point", "rsa_key")
 NOT_READ = ("not_read", "its key is not read")
 ADMITTED = ("RSA of 3000 bits or more (1900 to 2999 bits before 2029-01-01), ECDSA on P-256, P-384, P-521 or "
             "brainpoolP256r1/P384r1/P512r1, Ed25519, Ed448, ML-DSA, or SLH-DSA of 192 or 256 bits")
+
+
+def _rsa_problem(n: int, e: int) -> Optional[str]:
+    """None when the RSA key (n, e) passes SP 800-89 5.3.3 tests 3 to 5 and e != 1; else why"""
+    if n.bit_length() > RSA_MAX_BITS:
+        return "modulus_too_large"
+    if e % 2 == 0:
+        return "exponent_even"
+    if e == 1:
+        return "exponent_one"
+    if n % 2 == 0:
+        return "modulus_even"
+    return _modulus_problem(n)
+
+
+@functools.lru_cache(maxsize=1024)   # the same anchors come back on every check; n of RSA_MAX_BITS at most, never e
+def _modulus_problem(n: int) -> Optional[str]:
+    """SP 800-89 5.3.3 tests 4 and 5 for an odd n"""
+    if math.gcd(n, _UNDER_752) != 1:
+        return "modulus_small_factor"
+    if n == 1:   # not composite; and n - 1 would have no last bit set
+        return "modulus_not_composite"
+    d, s = n - 1, 0
+    while d % 2 == 0:
+        d, s = d // 2, s + 1
+    x = pow(2, d, n)   # Miller-Rabin, FIPS 186-5 B.3.1, with the base 2: every prime passes it, a composite rarely
+    if x == 1 or x == n - 1:
+        return "modulus_not_composite"   # not shown composite: a prime, or a composite refused with the primes
+    for _ in range(s - 1):
+        x = x * x % n
+        if x == n - 1:
+            return "modulus_not_composite"
+    for c in [2] + _ODD_PRIMES:   # n = b^c: b >= 757 > 2^9, so c <= bits / 9
+        if c > n.bit_length() // 9:
+            break
+        b = 1 << -(-n.bit_length() // c)   # over the root; Newton's steps go down to it
+        while True:
+            y = ((c - 1) * b + n // b ** (c - 1)) // c
+            if y >= b:
+                break
+            b = y
+        if b ** c == n:
+            return "modulus_power"
+    return None
 
 
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -241,8 +301,8 @@ def _day(at: str) -> None:
     datetime.date.fromisoformat(at)   # ValueError for a day the calendar does not have
 
 
-def _key(der: bytes, at: str) -> Optional[Tuple[str, str]]:
-    """Rule 6 for one certificate (DER) on the day `at`: None, or (reason, what)."""
+def _key(der: bytes, at: str, work: Optional[List[int]] = None) -> Optional[Tuple[str, str]]:
+    """Rule 6 for one certificate (DER) on the day `at`: None, or (reason, what). `work`: what is left of RSA_WORK."""
     try:
         cert = _der_items(der)
         tbs = _der_items(cert[0][1]) if len(cert) == 1 and cert[0][0] == 0x30 else []
@@ -261,8 +321,6 @@ def _key(der: bytes, at: str) -> Optional[Tuple[str, str]]:
     weak = ("weak_key", "its key is not admitted (%s)" % ADMITTED)
     if oid in _RSA:
         family, need = _RSA[oid]
-        if params != need if need else len(params) > 1 or params and params[0][0] != 0x30:
-            return weak   # rsaEncryption: NULL; RSASSA-PSS: none, or RSASSA-PSS-params (RFC 4055 3.1)
         try:
             ne = _der_items(pub)
             ne = _der_items(ne[0][1]) if len(ne) == 1 and ne[0][0] == 0x30 else []   # RSAPublicKey, RFC 8017 A.1.1
@@ -270,12 +328,21 @@ def _key(der: bytes, at: str) -> Optional[Tuple[str, str]]:
             ne = []
         if [t for t, _ in ne] != [0x02, 0x02] or not ne[0][1] or not ne[1][1]:
             return NOT_READ
+        n, e = int.from_bytes(ne[0][1], "big"), int.from_bytes(ne[1][1], "big")   # without a sign, as openssl reads them
+        if work is not None and n.bit_length() <= RSA_MAX_BITS:
+            work[0] -= (-(-n.bit_length() // 1024)) ** 3
+            if work[0] < 0:
+                return NOT_READ   # more RSA keys than one call tests
+        why = _rsa_problem(n, e)   # first: on every day, whatever the parameters and the sign
+        if why:
+            return ("rsa_key", "its %s key is refused (%s)" % (family, why))
         if (ne[0][1][0] | ne[1][1][0]) & 0x80:
             return weak   # a negative INTEGER
-        n, e = int.from_bytes(ne[0][1], "big"), int.from_bytes(ne[1][1], "big")
+        if params != need if need else len(params) > 1 or params and params[0][0] != 0x30:
+            return weak   # rsaEncryption: NULL; RSASSA-PSS: none, or RSASSA-PSS-params (RFC 4055 3.1)
         until = key_size_until(family, n.bit_length())
-        # TS 119 312 6.2.2.1: e odd, 2^16 < e < 2^256
-        return None if (until is None or at < until) and e % 2 == 1 and 2 ** 16 < e < 2 ** 256 else weak
+        # TS 119 312 6.2.2.1: 2^16 < e < 2^256 (e odd: _rsa_problem)
+        return None if (until is None or at < until) and 2 ** 16 < e < 2 ** 256 else weak
     if oid == "1.2.840.10045.2.1":   # id-ecPublicKey, RFC 5480: a named curve only
         try:
             size = _CURVES.get(_oid(params[0][1])) if len(params) == 1 and params[0][0] == 0x06 else None
@@ -286,7 +353,10 @@ def _key(der: bytes, at: str) -> Optional[Tuple[str, str]]:
         return None if (len(pub) == 1 + 2 * size and pub[:1] == b"\x04"
                         or len(pub) == 1 + size and pub[:1] in (b"\x02", b"\x03")) else weak
     if oid in _RAW:
-        return None if not params and len(pub) == _RAW[oid] else weak
+        if params or len(pub) != _RAW[oid]:
+            return weak
+        why = oid in _POINT and _POINT[oid][1](pub)
+        return ("eddsa_point", "its %s key is refused (%s)" % (_POINT[oid][0], why)) if why else None
     return weak
 
 
@@ -294,13 +364,17 @@ def path_key_problem(certs: Sequence[bytes], *, at: str) -> Optional[Tuple[str, 
     """Rule 6: None when the key of every certificate of `certs` (DER, the path from the signer to its anchor, anchor
     included) is admitted; else (reason, message) for the first that is not, reason one of KEY_REASONS: `weak_key`, a key
     outside the list, is indeterminate without a proof of existence (ETSI EN 319 102-1 V1.4.1, 5.2.8.4.1); `not_read`
-    a certificate whose key is not read. `at`, "YYYY-MM-DD", is the day the keys are judged on: the day of the check, or
-    the day of a proof of existence (the time of the next link of an omega-renewal/1 chain)."""
+    a certificate whose key is not read; `eddsa_point` (0.9.0), an Ed25519 or Ed448 key that is not a point of the
+    subgroup of order L (not decoded, of small or of mixed order): anyone signs under some of them, on every day;
+    `rsa_key` (0.9.0), an RSA key that fails NIST SP 800-89 5.3.3 tests 3 to 5 or has e = 1, on every day. `at`,
+    "YYYY-MM-DD", is the day the keys are judged on: the day of the check, or the day of a proof of existence (the time
+    of the next link of an omega-renewal/1 chain)."""
     _day(at)
+    work = [RSA_WORK]
     for i, c in enumerate(certs):
         if not isinstance(c, (bytes, bytearray)):
             raise TypeError("certs is a sequence of DER bytes")
-        bad = _key(bytes(c), at)
+        bad = _key(bytes(c), at, work)
         if bad:
             return bad[0], "certificate %d of the path: %s" % (i, bad[1])
     return None
@@ -312,7 +386,7 @@ def admitted_certificates(pem: bytes, *, at: str) -> Tuple[bytes, List[str]]:
     rule 4)."""
     _day(at)
     blocks = _certificates(pem)
-    kept, out = [], []
+    kept, out, work = [], [], [RSA_WORK]
     if not blocks:
         return b"", ["not a file of certificates alone"]
     for b in blocks:
@@ -321,7 +395,7 @@ def admitted_certificates(pem: bytes, *, at: str) -> Tuple[bytes, List[str]]:
                                    validate=True)
         except (binascii.Error, ValueError):   # a character outside base64: openssl does not read the block either
             der = b""
-        bad = _key(der, at)
+        bad = _key(der, at, work)
         if bad:
             out.append(bad[0])
         else:
@@ -355,12 +429,13 @@ def token_with_admitted_certificates(reply: bytes, *, at: str) -> Optional[Tuple
         if len(sd) < 4:
             return None
         out: List[str] = []
+        work = [RSA_WORK // 8]   # these certificates are under no signature: anyone adds some
         for i, (tag, val) in enumerate(sd):
             if tag != 0xA0:
                 continue
             kept = []
             for t, c in _der_items(val):
-                bad = _key(_tlv(t, c), at) if t == 0x30 else ("not_read", "")   # other CertificateChoices: no X.509 key
+                bad = _key(_tlv(t, c), at, work) if t == 0x30 else ("not_read", "")   # other CertificateChoices: no key
                 if bad:
                     out.append(bad[0])
                 else:
