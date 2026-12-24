@@ -881,6 +881,15 @@ class TestPath(Base):
             tm._catena(ca, [ca], [ca], IAT, "2026-09-21")
         self.assertEqual(len(tm._catena(self.inter[1], [], [self.ca[1]], IAT, "2026-09-21")), 1)    # positive
 
+    def test_the_reason_is_the_first_defect_met(self):
+        k = ec.generate_private_key(ec.SECP256R1())
+        no_ca, scaduto = (T.certificato("twin", self.ca, chiave=k), T.certificato("twin", self.ca, ca=True, chiave=k, fino=IAT - 1))
+        tsa = T.certificato("tsa", scaduto)
+        for certi, atteso in (([no_ca, scaduto], "not a CA"), ([scaduto, no_ca], "not valid at the time of the token")):
+            with self.subTest(atteso), self.assertRaises(tm.MarcaError) as e:
+                tm._catena(tsa[1], [c for _, c in certi], [self.ca[1]], IAT, "2026-09-21")
+            self.assertIn(atteso, e.exception.dettaglio)
+
     def test_an_issuer_met_again_with_fewer_certificates_counted(self):
         """two branches to `e`: by `p` (short, two names) and by a rollover of `n` (longer, one name); the path length
         of the anchor admits only the longer one"""

@@ -28,7 +28,7 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   0.4.0 refused 805 and 0.5.0 refuses 820 (801 of them for name constraints); of the 8854 it expects refused 0.4.0
   accepted 150 and 0.5.0 accepts 124. The answers that differ are a closed list with reasons in `tests/test_limbo.py`.
   The 1664 `.tsr` files at hand, answers of public TSAs and altered copies, get the same answer from 0.4.0 and 0.5.0.
-- Tests: `TestPath` in `tests/test_timestamp.py` (11; with the code of 0.4.0, 9 fail), among them 600 random graphs of
+- Tests: `TestPath` in `tests/test_timestamp.py` (12; with the code of 0.4.0, 9 fail), among them 600 random graphs of
   certificates against an oracle that tries every path; `tests/test_limbo.py` (fails with the code of 0.4.0).
 - Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.9.0 (commit ff5f0e4), copied by its `nucleo_sync.py`; new
   file `ed448_order.py`.
