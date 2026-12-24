@@ -47,6 +47,32 @@ def alg(o):
     return seq(oid(o), b"\x05\x00")
 
 
+class RsaGrezza:
+    """An RSA key (n, e, d) no library would make (n a prime, n with small factors, ...), to sign with: the arithmetic of
+    RFC 8017 8.2.1, EMSA-PKCS1-v1_5 with SHA-256 or SHA-512. A test key: no protection of any kind."""
+    INFO = {"sha256": "3031300d060960864801650304020105000420", "sha512": "3051300d060960864801650304020305000440"}
+    _presta = None
+
+    def __init__(self, n, ordine, e=65537):
+        self.n, self.e, self.d = n, e, pow(e, -1, ordine)
+
+    def public_key(self):
+        return rsa.RSAPublicNumbers(self.e, self.n).public_key()
+
+    def sign(self, dati, _padding, h):
+        k = (self.n.bit_length() + 7) // 8
+        t = bytes.fromhex(self.INFO[h.name]) + hashlib.new(h.name, dati).digest()
+        m = b"\x00\x01" + b"\xff" * (k - 3 - len(t)) + b"\x00" + t
+        return pow(int.from_bytes(m, "big"), self.d, self.n).to_bytes(k, "big")
+
+    def certifica(self, builder):
+        """`builder` signed by another RSA key, then the signature replaced: CertificateBuilder signs only with its own."""
+        RsaGrezza._presta = RsaGrezza._presta or rsa.generate_private_key(65537, 2048)
+        tbs = builder.sign(RsaGrezza._presta, hashes.SHA256()).tbs_certificate_bytes
+        return x509.load_der_x509_certificate(seq(tbs, alg("1.2.840.113549.1.1.11"),
+                                                  tlv(3, b"\x00" + self.sign(tbs, None, hashes.SHA256()))))
+
+
 def data(secondi):
     return datetime.datetime.fromtimestamp(secondi, datetime.timezone.utc)
 
@@ -68,6 +94,8 @@ def certificato(nome, emittente=None, dal=0, fino=4102444800, ca=False, eku=(Ext
     for e, critica in altre:
         b = b.add_extension(e, critical=critica)
     k = emittente[0] if emittente else chiave
+    if isinstance(k, RsaGrezza):
+        return chiave, k.certifica(b)
     return chiave, b.sign(k, None if isinstance(k, ed25519.Ed25519PrivateKey) else hashes.SHA256())
 
 
@@ -107,7 +135,7 @@ def token(tst, tsa, certi=(), ess="v2", md=None, firma_xor=0, firmatari=1, inclu
         attributi.append(seq(oid("1.2.840.113549.1.9.16.2.47"), set_of(seq(seq(ess)))))
     attr = set_of(*attributi, *extra)
     H = {"sha1": hashes.SHA1, "sha256": hashes.SHA256, "sha512": hashes.SHA512}[h]()
-    if isinstance(k, rsa.RSAPrivateKey):
+    if isinstance(k, (rsa.RSAPrivateKey, RsaGrezza)):
         f, a = k.sign(attr, padding.PKCS1v15(), H), alg("1.2.840.113549.1.1.1")
     else:
         f, a = k.sign(attr, ec.ECDSA(hashes.SHA256())), seq(oid("1.2.840.10045.4.3.2"))

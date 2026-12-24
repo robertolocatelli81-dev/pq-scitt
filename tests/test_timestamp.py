@@ -6,7 +6,9 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -19,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tsa_locale as T  # noqa: E402
 from cryptography import x509  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa, rsa  # noqa: E402
-from cryptography.x509.oid import ExtendedKeyUsageOID  # noqa: E402
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID  # noqa: E402
 
 from pq_scitt import cli  # noqa: E402
 from pq_scitt._nucleo import longterm  # noqa: E402
@@ -494,11 +496,11 @@ def _giorno(y, m, d, secondi=0):
 
 
 ULTIMO_2048 = _giorno(2028, 12, 31, GIORNO - 1)     # the last second on which RSA of 2048 bits is admitted
-PRIMO_SENZA = _giorno(2029, 1, 1)                    # registry.KEY_SIZES of omega-nucleo-comune 0.8.0
+PRIMO_SENZA = _giorno(2029, 1, 1)                    # registry.KEY_SIZES of omega-nucleo-comune 0.9.0
 
 
 class TestKeyDays(Base):
-    """0.4.0, rule 6 with omega-nucleo-comune 0.8.0 (path_key_problem): every key of the path, signer, intermediate
+    """0.4.0, rule 6b with path_key_problem of omega-nucleo-comune: every key of the path, signer, intermediate
     and anchor, admitted on the day of the check, or of the next link of a renewal."""
     FIRMA = bytes(range(64))
     _chiavi = {}
@@ -738,6 +740,213 @@ class TestKeyDays(Base):
         self.assertIsNotNone(tm.controlla_marca(radici)("rfc3161", tok, "sha512", imprint))
         tok = T.token(T.tstinfo(imprint, IAT, tempo=b"20290101000000Z"), rsa2048[0], rsa2048[1], h="sha512")
         self.assertIsNone(tm.controlla_marca(radici)("rfc3161", tok, "sha512", imprint))
+
+
+class TestPath(Base):
+    """0.5.0, rule 6: what is asked of the anchor, of the purpose and the length of a path, and the path that is found."""
+    FIRMA = bytes(range(64))
+    NON_CRITICA, CRITICA = False, True
+
+    def esito(self, tsa, certi, *ancore, quando=IAT, adesso=IAT):
+        """None = accepted, else the detail of the refusal"""
+        tok = T.token(T.tstinfo(tm.impronta(self.FIRMA, "sha512"), quando), tsa, [c for _, c in certi])
+        try:
+            tm.verifica_token(tok, self.FIRMA, tm.carica_radici(T.pem(*(c for _, c in ancore))), adesso)
+        except tm.MarcaError as e:
+            self.assertEqual(e.motivo, "marca_non_valida")
+            return e.dettaglio
+
+    def ancora(self, **kw):
+        """the outcome of a token under an anchor made with `kw`, one intermediate between"""
+        ca = T.certificato("anchor", ca=True, **kw)
+        inter = T.certificato("intermediate", ca, ca=True)
+        return self.esito(T.certificato("tsa", inter), [inter], ca)
+
+    def test_the_extensions_of_an_anchor(self):
+        ignota = x509.UnrecognizedExtension(x509.ObjectIdentifier("1.2.3.4.5"), b"\x05\x00")
+        vincoli = x509.NameConstraints(None, [x509.DirectoryName(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "tsa")]))])
+        aki = x509.AuthorityKeyIdentifier(b"k", None, None)
+        for e, oid in ((ignota, "1.2.3.4.5"), (vincoli, "2.5.29.30"), (aki, "2.5.29.35")):
+            with self.subTest(oid):
+                self.assertIn("extension %s is not applied by this verifier" % oid, self.ancora(altre=[(e, self.CRITICA)]))
+        self.assertIn("extension 2.5.29.30 is not applied", self.ancora(altre=[(vincoli, self.NON_CRITICA)]))
+        self.assertIsNone(self.ancora())                                                    # positive: nothing added
+        self.assertIsNone(self.ancora(altre=[(ignota, self.NON_CRITICA), (aki, self.NON_CRITICA)]))
+
+    def test_the_validity_of_an_anchor_is_judged_at_the_time_of_the_token(self):
+        for dal, fino, passa in ((IAT, IAT, True), (IAT - 9, IAT - 1, False), (IAT + 1, IAT + 9, False)):
+            with self.subTest(dal=dal - IAT, fino=fino - IAT):
+                r = self.ancora(dal=dal, fino=fino)
+                self.assertIsNone(r) if passa else self.assertIn("not valid at the time of the token", r)
+        ca = T.certificato("short anchor", ca=True, dal=IAT - 9, fino=IAT + 9)              # expired since, not then
+        self.assertIsNone(self.esito(T.certificato("tsa", ca), [], ca, adesso=IAT + GIORNO))
+
+    def test_the_signature_of_an_anchor_is_not_read(self):
+        """an anchor signed with SHA-1, as 24 of the 148 roots of a Linux system store, passes: nothing rests on it"""
+        k = ec.generate_private_key(ec.SECP256R1())
+        ca = der_sha1(T.certificato("sha1", ca=True, chiave=k), chiave=k, ca=True)
+        self.assertEqual(ca[1].signature_algorithm_oid.dotted_string, "1.2.840.10045.4.1")
+        tsa = T.certificato("tsa", ca)
+        self.assertIsNone(self.esito(tsa, [], ca))
+        sopra = T.certificato("root", ca=True)                             # the same kind of signature below the anchor
+        inter = der_sha1(sopra, ca=True)
+        self.assertIn("signed with a hash not admitted", self.esito(T.certificato("tsa", inter), [inter], sopra))
+
+    def test_path_length_of_an_anchor(self):
+        for lunghezza, passa in ((None, True), (0, False), (1, True)):
+            with self.subTest(lunghezza):
+                r = self.ancora(lunghezza=lunghezza)
+                self.assertIsNone(r) if passa else self.assertIn("path length exceeded", r)
+        ca = T.certificato("anchor", ca=True, lunghezza=0)
+        self.assertIsNone(self.esito(T.certificato("tsa", ca), [], ca))
+
+    def test_a_self_issued_certificate_is_not_counted(self):
+        """RFC 5280 6.1.4 (l): a key rollover (same name, another key) under a path length of 0"""
+        for sopra, passa in ((0, True), (1, False)):                       # certificates of another name, counted
+            with self.subTest(sopra):
+                ca = T.certificato("rollover", ca=True, lunghezza=0)
+                catena = [T.certificato("rollover", ca, ca=True)]
+                catena.append(T.certificato("rollover", catena[-1], ca=True))
+                for _ in range(sopra):
+                    catena.append(T.certificato("other name", catena[-1], ca=True))
+                r = self.esito(T.certificato("tsa", catena[-1]), catena, ca)
+                self.assertIsNone(r) if passa else self.assertIn("path length exceeded", r)
+        # the names are compared as they are written: another case is another name, and it is counted
+        ca = T.certificato("rollover", ca=True, lunghezza=0)
+        altro = T.certificato("Rollover", ca, ca=True)
+        self.assertIn("path length exceeded", self.esito(T.certificato("tsa", altro), [altro], ca))
+
+    def test_the_purpose_of_an_issuer(self):
+        E = ExtendedKeyUsageOID
+        for critica in (True, False):
+            for eku, passa in (([E.SERVER_AUTH], False), ([E.SERVER_AUTH, E.CODE_SIGNING], False), ([E.TIME_STAMPING], True),
+                               ([E.SERVER_AUTH, E.TIME_STAMPING], True), ([E.ANY_EXTENDED_KEY_USAGE], True)):
+                altre = [(x509.ExtendedKeyUsage(eku), critica)]
+                inter = T.certificato("intermediate", self.ca, ca=True, altre=altre)
+                for dove, r in (("intermediate", self.esito(T.certificato("tsa", inter), [inter], self.ca)),
+                                ("anchor", self.ancora(altre=altre))):
+                    with self.subTest(dove, critica=critica, eku=[o._name for o in eku]):
+                        self.assertIsNone(r) if passa else self.assertIn("extKeyUsage without time-stamping", r)
+
+    # keys no RSA generator makes: M = 2^3217 - 1 is a prime (Mersenne), its order as a modulus is M - 1
+    M = 2 ** 3217 - 1
+
+    def dove(self, chiave):
+        """(place, outcome) of `chiave` as the key of the anchor, of the intermediate and of the TSA"""
+        for posto in ("anchor", "intermediate", "signer"):
+            ca = T.certificato("anchor", ca=True, chiave=chiave if posto == "anchor" else None)
+            inter = T.certificato("intermediate", ca, ca=True, chiave=chiave if posto == "intermediate" else None)
+            yield posto, self.esito(T.certificato("tsa", inter, chiave=chiave if posto == "signer" else None), [inter], ca)
+
+    def test_rsa_keys_anyone_signs_under(self):
+        """omega-nucleo-comune 0.9.0, reason rsa_key: the private exponent of these keys is computed here from the
+        public key alone, and the signatures they make verify"""
+        p = 2 ** 1279 - 1                                                                    # a Mersenne prime too
+        for nome, n, ordine in (("a prime", self.M, self.M - 1), ("a small factor", 3 * self.M, 2 * (self.M - 1)),
+                                ("a power", p ** 3, p ** 2 * (p - 1))):
+            for posto, r in self.dove(T.RsaGrezza(n, ordine)):
+                with self.subTest(nome, posto=posto):
+                    self.assertIn("(rsa_key)", r or "accepted")
+        for posto, r in self.dove(rsa.generate_private_key(65537, 3072)):                    # positive control
+            self.assertIsNone(r, posto)
+
+    def test_rsa_keys_one_token_has_tested(self):
+        """LAVORO_RSA: two keys of 8192 bits (512 each); here one of 2048 bits counts 8, one of 2049 bits 27"""
+        self.assertEqual(tm.LAVORO_RSA, 2 * (8192 // 1024) ** 3)
+        ca = T.certificato("anchor", ca=True, chiave=rsa.generate_private_key(65537, 2048))
+        inter = T.certificato("intermediate", ca, ca=True, chiave=rsa.generate_private_key(65537, 2048))
+        tsa = T.certificato("tsa", inter, chiave=rsa.generate_private_key(65537, 2048))
+        for lavoro, passa in ((24, True), (23, False), (0, False)):
+            with self.subTest(lavoro), mock.patch.object(tm, "LAVORO_RSA", lavoro):
+                r = self.esito(tsa, [inter], ca)
+                self.assertIsNone(r) if passa else self.assertIn("more RSA keys than one token has tested", r)
+        with mock.patch.object(tm, "LAVORO_RSA", 0):                                         # the others are not counted
+            self.assertIsNone(self.esito(self.tsa, [self.inter], self.ca))
+        # over RSA_MAX_BITS the key is refused without a test, and not counted: products of primes of 63 bits
+        primi, x = [], 2 ** 63
+        while len(primi) < 131:
+            x -= 1
+            if x % 65537 != 1 and all(pow(b, x - 1, x) == 1 for b in (2, 3, 5, 7)):
+                primi.append(x)
+        for quanti, lavoro, atteso in ((131, 0, "(rsa_key)"), (130, 511, "more RSA keys than one token has tested")):
+            n = math.prod(primi[:quanti])
+            ca = T.certificato("anchor", ca=True, chiave=T.RsaGrezza(n, math.lcm(*(q - 1 for q in primi[:quanti]))))
+            with self.subTest(n.bit_length()), mock.patch.object(tm, "LAVORO_RSA", lavoro):
+                self.assertIn(atteso, self.esito(T.certificato("tsa", ca), [], ca))
+
+    def test_the_signer_is_not_its_own_anchor(self):
+        """not even a CA whose own key verifies its signature"""
+        _, ca = T.certificato("self-signed", ca=True)
+        with self.assertRaises(tm.MarcaError):
+            tm._catena(ca, [ca], [ca], IAT, "2026-09-21")
+        self.assertEqual(len(tm._catena(self.inter[1], [], [self.ca[1]], IAT, "2026-09-21")), 1)    # positive
+
+    def test_an_issuer_met_again_with_fewer_certificates_counted(self):
+        """two branches to `e`: by `p` (short, two names) and by a rollover of `n` (longer, one name); the path length
+        of the anchor admits only the longer one"""
+        for lunghezza, passa in ((2, True), (1, False)):
+            ca = T.certificato("anchor", ca=True, lunghezza=lunghezza)
+            e = T.certificato("e", ca, ca=True)
+            p = T.certificato("p", e, ca=True)
+            n3 = T.certificato("n", e, ca=True)
+            n2 = T.certificato("n", n3, ca=True)
+            n1 = T.certificato("n", n2, ca=True)
+            breve = T.certificato("n", p, ca=True, chiave=n1[0])
+            for certi in ([breve, p, n1, n2, n3, e], [n1, n2, n3, e, breve, p]):
+                with self.subTest(lunghezza, primo=certi[0] is breve):
+                    r = self.esito(T.certificato("tsa", n1), certi, ca)
+                    self.assertIsNone(r) if passa else self.assertIn("path length exceeded", r)
+
+    def test_every_path_of_made_up_graphs(self):
+        """600 random graphs of certificates (names and keys shared, self-issued, loops, path lengths, defects): _catena
+        finds a path exactly when one exists, and the shortest. The oracle knows who signed what, tries every path and
+        does no cryptography."""
+        caso = random.Random(20261224)
+        chiavi = [ec.generate_private_key(ec.SECP256R1()) for _ in range(4)]
+        n_si = n_no = 0
+        for giro in range(600):
+            massimo = caso.choice((2, 3, 4, 8))
+            enti = [(caso.choice("ABC"), caso.randrange(4)) for _ in range(4)]               # (name, key)
+            emessi = []                                          # (subject, issuer, path length, defect, certificate)
+            for _ in range(caso.randrange(3, 9)):
+                chi, da = caso.choice(enti), caso.choice(enti)
+                pl, guasto = caso.choice((None, None, 0, 1)), caso.random() < 0.15
+                emessi.append((chi, da, pl, guasto, self.emetti(chi, da, chiavi, pl, guasto)))
+            da = caso.choice(emessi)[0]
+            firmatario = T.certificato("tsa", (chiavi[da[1]], self.emetti(da, da, chiavi, None, False)))[1]
+            ancore = caso.sample(range(len(emessi)), caso.randrange(1, 3))
+
+            def percorsi(da, sotto, visti):
+                """lengths of the paths from a certificate issued by `da`, with `sotto` counted below its issuer"""
+                for i, (chi, sopra, pl, guasto, _) in enumerate(emessi):
+                    if i in visti or chi != da or guasto or pl is not None and sotto > pl or len(visti) >= massimo:
+                        continue
+                    if i in ancore:
+                        yield len(visti) + 1
+                    else:
+                        yield from percorsi(sopra, sotto + (chi[0] != sopra[0]), visti | {i})
+            atteso = min(percorsi(da, 0, frozenset()), default=None)
+            certi = [e[4] for i, e in enumerate(emessi) if i not in ancore or caso.random() < 0.5]
+            try:
+                with mock.patch.object(tm, "MAX_CATENA", massimo):
+                    trovato = tm._catena(firmatario, certi, [emessi[i][4] for i in ancore], IAT, "2026-09-21")
+            except tm.MarcaError:
+                trovato = None
+            self.assertEqual(None if trovato is None else len(trovato), atteso, giro)
+            if trovato:                                          # and it is a path: from the anchor down to the signer
+                self.assertIn(trovato[0][1], [emessi[i][4] for i in ancore])
+                self.assertIs(trovato[-1][0], firmatario)
+                for (c, e), (_, sotto) in zip(trovato, trovato[1:] + [(None, None)]):
+                    c.verify_directly_issued_by(e)
+                    self.assertTrue(sotto is None or sotto == c)
+            n_si, n_no = n_si + (atteso is not None), n_no + (atteso is None)
+        self.assertGreater(min(n_si, n_no), 100)                                             # both answers are tried
+
+    @staticmethod
+    def emetti(chi, da, chiavi, pl, guasto):
+        emittente = (chiavi[da[1]], T.certificato(da[0], ca=True, chiave=chiavi[da[1]])[1])
+        return T.certificato(chi[0], emittente, ca=True, chiave=chiavi[chi[1]], lunghezza=pl,
+                             **({"fino": IAT - 1} if guasto else {}))[1]
 
 
 @unittest.skipUnless(shutil.which("openssl"), "no openssl on PATH")

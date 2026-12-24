@@ -32,6 +32,9 @@ from pq_scitt.scitt import cbor
 MAX_TOKEN = 1 << 20
 MAX_CATENA = 8
 MAX_CERTIFICATI = 32
+# the RSA keys one token has tested, counted as RSA_WORK of the core counts them: two of 8192 bits, sixteen of 4096.
+# The certificates of a token are under no signature: whoever holds the token can add some
+LAVORO_RSA = nucleo_openssl.RSA_WORK // 8
 HASH_OID = {"2.16.840.1.101.3.4.2.1": "sha256", "2.16.840.1.101.3.4.2.2": "sha384", "2.16.840.1.101.3.4.2.3": "sha512"}
 HASH = {"sha256": hashes.SHA256, "sha384": hashes.SHA384, "sha512": hashes.SHA512}
 FIRMA_RSA = {"1.2.840.113549.1.1.1": None, "1.2.840.113549.1.1.11": "sha256", "1.2.840.113549.1.1.12": "sha384",
@@ -41,7 +44,7 @@ CURVE = ("secp256r1", "secp384r1", "secp521r1")
 OID_SIGNED_DATA, OID_TSTINFO = "1.2.840.113549.1.7.2", "1.2.840.113549.1.9.16.1.4"
 OID_CONTENT_TYPE, OID_MESSAGE_DIGEST = "1.2.840.113549.1.9.3", "1.2.840.113549.1.9.4"
 OID_ESS_1, OID_ESS_2 = "1.2.840.113549.1.9.16.2.12", "1.2.840.113549.1.9.16.2.47"
-OID_EKU_TEMPO = "1.3.6.1.5.5.7.3.8"
+OID_EKU_TEMPO, OID_EKU_OGNI = "1.3.6.1.5.5.7.3.8", "2.5.29.37.0"
 CRITICHE_AMMESSE = {ExtensionOID.BASIC_CONSTRAINTS, ExtensionOID.KEY_USAGE, ExtensionOID.EXTENDED_KEY_USAGE}
 ERRORI_X509 = (ValueError, TypeError, x509.DuplicateExtension, x509.UnsupportedGeneralNameType, UnsupportedAlgorithm)
 RE_GENTIME = re.compile(r"(\d{14})(?:\.(\d*[1-9]))?Z", re.ASCII)
@@ -313,12 +316,13 @@ def _giorno(t) -> str:
     return (date(1970, 1, 1) + timedelta(days=t // 86400)).isoformat()
 
 
-def _problema_chiave(c: x509.Certificate, giorno: str) -> Optional[str]:
+def _problema_chiave(c: x509.Certificate, giorno: str, lavoro: List[int]) -> Optional[str]:
     """Rule 6 for the key of every certificate of the path, the signer's and the anchor's included (0.4.0; until then
     only the TSA's own key, in _firma_tsa, was held to it), judged on the day `giorno`: RSA of 2048 bits or more, or
-    ECDSA on a curve of CURVE (what _firma_tsa and _nome_firma read), AND admitted on that day by
-    path_key_problem of omega-nucleo-comune 0.8.0 (RSA of 3000 bits or more, of 1900 to 2999 bits before 2029-01-01,
-    exponent odd with 2^16 < e < 2^256)."""
+    ECDSA on a curve of CURVE (what _firma_tsa and _nome_firma read), AND admitted on that day by path_key_problem of
+    omega-nucleo-comune 0.9.0 (RSA of 3000 bits or more, of 1900 to 2999 bits before 2029-01-01, exponent odd with
+    2^16 < e < 2^256; and on every day an RSA key that passes NIST SP 800-89 5.3.3 tests 3 to 5). `lavoro`: what is
+    left of LAVORO_RSA."""
     try:
         pub = c.public_key()
     except (UnsupportedAlgorithm, ValueError):
@@ -326,6 +330,10 @@ def _problema_chiave(c: x509.Certificate, giorno: str) -> Optional[str]:
     if not (isinstance(pub, rsa.RSAPublicKey) and pub.key_size >= 2048
             or isinstance(pub, ec.EllipticCurvePublicKey) and pub.curve.name in CURVE):
         return "key not admitted (RSA of 2048 bits or more, or ECDSA on P-256, P-384 or P-521)"
+    if isinstance(pub, rsa.RSAPublicKey) and pub.key_size <= nucleo_openssl.RSA_MAX_BITS:   # over it: refused, not tested
+        lavoro[0] -= (-(-pub.key_size // 1024)) ** 3
+        if lavoro[0] < 0:
+            return "key not admitted: more RSA keys than one token has tested"
     p = nucleo_openssl.path_key_problem([c.public_bytes(Encoding.DER)], at=giorno)
     return None if p is None else "key not admitted on %s (%s)" % (giorno, p[0])
 
@@ -339,14 +347,17 @@ def _fine_chiavi(certi) -> Optional[str]:
     return min(fini) if fini else None
 
 
-def _problema_cert(c: x509.Certificate, quando: Fraction) -> Optional[str]:
-    """A certificate below the anchor."""
+def _problema_cert(c: x509.Certificate, quando: Fraction, ancora: bool) -> Optional[str]:
+    """Rule 6 for a certificate of the path, the anchor included. The anchor's own signature is not verified, so its
+    hash is not read."""
     dal, fino = (x.timestamp() for x in (c.not_valid_before_utc, c.not_valid_after_utc))
     if not dal <= quando <= fino:
         return "not valid at the time of the token"
     for e in c.extensions:
         if e.oid == ExtensionOID.NAME_CONSTRAINTS or (e.critical and e.oid not in CRITICHE_AMMESSE):
             return "extension %s is not applied by this verifier" % e.oid.dotted_string
+    if ancora:
+        return None
     try:
         h = c.signature_hash_algorithm
     except UnsupportedAlgorithm:   # a signature algorithm the library does not know: read only here
@@ -356,57 +367,71 @@ def _problema_cert(c: x509.Certificate, quando: Fraction) -> Optional[str]:
     return None
 
 
-def _problema_ca(c: x509.Certificate, sotto: int, ancora: bool, giorno: str) -> Optional[str]:
-    """An issuer with `sotto` intermediate certificates below it."""
-    bc, ku = _estensione(c, ExtensionOID.BASIC_CONSTRAINTS), _estensione(c, ExtensionOID.KEY_USAGE)
+def _problema_ca(c: x509.Certificate, quando: Fraction, ancora: bool, giorno: str, lavoro: List[int]) -> Optional[str]:
+    """Rule 6 for an issuer, whatever is below it (its path length: _catena)."""
+    bc, ku, eku = (_estensione(c, o) for o in (ExtensionOID.BASIC_CONSTRAINTS, ExtensionOID.KEY_USAGE,
+                                               ExtensionOID.EXTENDED_KEY_USAGE))
     if bc is None or not bc.value.ca:
         return "not a CA"
-    if not ancora and bc.value.path_length is not None and sotto > bc.value.path_length:
-        return "path length exceeded"
     if ku is not None and not ku.value.key_cert_sign:
         return "keyUsage without keyCertSign"
-    return _problema_chiave(c, giorno)
+    if eku is not None and not {OID_EKU_TEMPO, OID_EKU_OGNI} & {o.dotted_string for o in eku.value}:
+        return "extKeyUsage without time-stamping"
+    return _problema_cert(c, quando, ancora) or _problema_chiave(c, giorno, lavoro)
 
 
-def _catena(firmatario, certi, radici, quando: Fraction, giorno: str) -> None:
-    """A path from the signer to an anchor (depth first, at most MAX_CATENA issuers); none = MarcaError with the first
-    defect met. Each certificate is tried once: made-up cross-signatures cannot multiply the work. An issuer whose key
-    is not admitted on `giorno` is skipped, so that a weak twin of an issuer is not chosen."""
+def _catena(firmatario, certi, radici, quando: Fraction, giorno: str) -> list:
+    """The shortest path from the signer to an anchor, at most MAX_CATENA issuers, as pairs (certificate, its issuer)
+    from the one the anchor signed down to the signer's; none = MarcaError with the first defect met. An issuer whose
+    key is not admitted on `giorno` is skipped, so that a weak twin of an issuer is not chosen.
+
+    Breadth first. An issuer met again is taken again only with fewer intermediate certificates counted below it:
+    everything else rule 6 asks of it does not depend on the path, so no path within the bounds is missed. Each issuer
+    is taken at most MAX_CATENA times, each signature verified and each key tested once."""
+    lavoro = [LAVORO_RSA]
+    p = _problema_chiave(firmatario, giorno, lavoro) or _problema_cert(firmatario, quando, False)
+    if p:
+        raise _no("the TSA's certificate: " + p)
     ancore = {c.public_bytes(Encoding.DER) for c in radici}
+    per_nome: dict = {}               # subject → {DER: certificate}, the anchors first
+    for e in radici + certi:
+        per_nome.setdefault(e.subject, {})[e.public_bytes(Encoding.DER)] = e
+    firme: dict = {}                  # (DER, DER of an issuer) → the issuer's key verifies the signature
+    problemi: dict = {}               # DER of an issuer → _problema_ca
+    minimo = {firmatario.public_bytes(Encoding.DER): -1}   # DER → fewest certificates counted below it; never the signer
     difetti: List[str] = []
-    percorso = []                     # (certificate, its issuer), from the signer's up to the one the anchor signed
-    visti = {firmatario.public_bytes(Encoding.DER)}
-
-    def sale(c, sotto: int) -> bool:
-        if c.public_bytes(Encoding.DER) in ancore and c is not firmatario:
-            return True
-        p = _problema_cert(c, quando)
-        if p:
-            difetti.append("certificate %x: %s" % (c.serial_number, p))
-            return False
-        if sotto >= MAX_CATENA:
-            return False
-        for e in radici + certi:
-            der = e.public_bytes(Encoding.DER)
-            if der in visti or e.subject != c.issuer:
-                continue
-            try:
-                c.verify_directly_issued_by(e)
-            except (InvalidSignature,) + ERRORI_X509:
-                continue
-            p = _problema_ca(e, sotto, der in ancore, giorno)
-            if p:
-                difetti.append("issuer certificate %x: %s" % (e.serial_number, p))
-                continue
-            visti.add(der)
-            if sale(e, sotto + 1):
-                percorso.append((c, e))
-                return True
-        return False
-
-    if not sale(firmatario, 0):
-        raise _no(difetti[0] if difetti else "no chain from the signer's certificate to a trust anchor")
-    return percorso
+    livello = [(firmatario, 0, [])]   # (certificate, intermediates counted below its issuer, path up to it)
+    for _ in range(MAX_CATENA):
+        sopra = []
+        for c, sotto, percorso in livello:
+            for der, e in per_nome.get(c.issuer, {}).items():
+                if der in minimo and minimo[der] <= sotto:
+                    continue
+                coppia = (c.public_bytes(Encoding.DER), der)
+                if coppia not in firme:
+                    try:
+                        c.verify_directly_issued_by(e)
+                        firme[coppia] = True
+                    except (InvalidSignature,) + ERRORI_X509:
+                        firme[coppia] = False
+                if not firme[coppia]:
+                    continue
+                if der not in problemi:
+                    problemi[der] = _problema_ca(e, quando, der in ancore, giorno, lavoro)
+                p = problemi[der]
+                if p is None:
+                    massimo = _estensione(e, ExtensionOID.BASIC_CONSTRAINTS).value.path_length
+                    p = "path length exceeded" if massimo is not None and sotto > massimo else None
+                if p:
+                    difetti.append("issuer certificate %x: %s" % (e.serial_number, p))
+                    continue
+                if der in ancore:
+                    return [(c, e)] + percorso
+                minimo[der] = sotto
+                # RFC 5280 6.1.4 (l): a self-issued certificate is not counted
+                sopra.append((e, sotto + (e.subject != e.issuer), [(c, e)] + percorso))
+        livello = sopra
+    raise _no(difetti[0] if difetti else "no chain from the signer's certificate to a trust anchor")
 
 
 def _nome_firma(oid: str, pub, h: Optional[str] = None) -> Optional[str]:
@@ -567,9 +592,6 @@ def _verifica(token: bytes, impronta_di, radici, giorno: Optional[str]):
     _ess(attributi, firmatario)
     oid_firma = _algoritmo(si[4], "signatureAlgorithm")
     _firma_tsa(firmatario, oid_firma, h, _ottetti(si[5], "signature"), b"\x31" + si[3].grezzo[1:])   # RFC 5652 §5.4
-    p = _problema_chiave(firmatario, giorno)
-    if p:
-        raise _no("the TSA's certificate: " + p)
 
     uso = _estensione(firmatario, ExtensionOID.EXTENDED_KEY_USAGE)
     if uso is None or not uso.critical or [o.dotted_string for o in uso.value] != [OID_EKU_TEMPO]:

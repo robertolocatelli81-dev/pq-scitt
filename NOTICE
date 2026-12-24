@@ -44,6 +44,10 @@ Test vectors in tests/ come from third parties and keep their own terms:
 - src/pq_scitt/scitt/timestamp.py and tests/tsa_locale.py: the DER reader, the checks of the token and the test TSA
   come from work-acceptance-check-omega (github.com/robertolocatelli81-dev/work-acceptance-check-omega, same author,
   Apache-2.0 OR MIT), rewritten here.
+- tests/test_limbo.py: the names of some test cases of x509-limbo (C2SP/x509-limbo, commit
+  5a527272010712a5f27ba70eaacb3cc3e72f30cd; the bettertls cases come from Netflix/bettertls), both Apache License 2.0
+  (README and LICENSE of x509-limbo, read on 2026-12-24). The suite itself, limbo.json, is not in this repository: the
+  CI downloads it at that commit and checks its sha256.
 - src/pq_scitt/_nucleo/: omega-nucleo-comune v0.9.0 (github.com/robertolocatelli81-dev/omega-nucleo-comune, commit
   ff5f0e4, same author), Apache License 2.0, copied unmodified by its nucleo_sync.py with NUCLEO_MANIFEST.json (the
   sha256 of each file); its LICENSE and NOTICE are in that folder. Used by pq_scitt/kms.py (which_absolute, 0.1.2),
