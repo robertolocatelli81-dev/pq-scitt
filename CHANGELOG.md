@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.5.0 (unreleased): the certification path of a time-stamp token, omega-nucleo-comune 0.9.0
+
+Some tokens that 0.4.0 accepted are refused, and some that it refused are accepted. Rules: `docs/TIMESTAMP.md`, 6a and 6b.
+
+- Security: an RSA key in the certification path of a token (the TSA's, an issuer's, the anchor's) whose modulus is a
+  prime, a power or has a factor under 752 is refused (`marca_non_valida`, `rsa_key` in the detail), and so is a modulus
+  over 8192 bits. Under a prime modulus anyone can compute the private key from the public one. 0.4.0 accepted a token
+  under such an anchor; it had to be one the user gave as `--tsa-ca`, or a key certified below it. The check is
+  `path_key_problem` of omega-nucleo-comune 0.9.0 (NIST SP 800-89 §5.3.3, tests 3 to 5). One token has RSA keys tested
+  up to a bound (two of 8192 bits, sixteen of 4096), then a key is not admitted: a key of 8192 bits takes about 1.4 s.
+  Ed25519 and Ed448 keys, whose new reason in the core is `eddsa_point`, were already not admitted in these paths.
+- Changed: the anchor (`--tsa-ca`) is held to the rules of the other issuers. 0.4.0 did not read its validity, its path
+  length, its name constraints and its critical extensions; now an anchor that was not valid at the time of the token,
+  whose path length is exceeded, that has name constraints or a critical extension this verifier does not apply is
+  refused. Its own signature is still not verified. RFC 5280 §6.1.1 (d) and §6.2, as RFC 6818 §4 replaces it, leave this
+  choice to the implementation.
+- Changed: an issuer, the anchor included, with an extKeyUsage without time-stamping or anyExtendedKeyUsage is refused.
+  A rule of this verifier: RFC 5280 gives none, and `openssl verify -purpose timestampsign` (3.0.22) accepts an
+  intermediate for serverAuth only.
+- Fixed: a self-issued intermediate (a key rollover) was counted against the path length; RFC 5280 §6.1.4 (l) does not
+  count it.
+- Fixed: with several branches to the same issuer (cross-certificates) a valid path could be missed, because each
+  certificate was tried once. The path is now a shortest one that satisfies the rules, found whenever there is one of at
+  most 8 issuers, within the bound on RSA keys.
+- Measured: x509-limbo (Apache-2.0; commit in `SOURCES.json`), 9782 of its 9810 cases: of the 928 it expects accepted
+  0.4.0 refused 805 and 0.5.0 refuses 820 (801 of them for name constraints); of the 8854 it expects refused 0.4.0
+  accepted 150 and 0.5.0 accepts 124. The answers that differ are a closed list with reasons in `tests/test_limbo.py`.
+  The 1664 `.tsr` files at hand, answers of public TSAs and altered copies, get the same answer from 0.4.0 and 0.5.0.
+- Tests: `TestPath` in `tests/test_timestamp.py` (11; with the code of 0.4.0, 9 fail), among them 600 random graphs of
+  certificates against an oracle that tries every path; `tests/test_limbo.py` (fails with the code of 0.4.0).
+- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.9.0 (commit ff5f0e4), copied by its `nucleo_sync.py`; new
+  file `ed448_order.py`.
+- CI: the liboqs backend of the SLH-DSA anchors runs for real (jobs `liboqs` and `liboqs-macos`: liboqs 0.17.0 built
+  from source, sha256 checked, liboqs-python 0.17.0 by hash): 12 parameter sets signed by liboqs and verified by both
+  backends, the 6 fast sets also signed by `slh-dsa`, the two ACVP vectors, the anchor command line. Until now that test was skipped.
+- CI: the macOS jobs are separate (`test-macos`, at most 4 at a time, plus 1 of `liboqs-macos`); the 40 combinations of
+  system, Python and `slh-dsa` are the same. New job `limbo`. `SOURCES.json` follows the releases of SoftHSM2, not its
+  `main`: the Windows module is built from the commit of the tag 2.7.0 (13e6e86b), without what `main` changed later.
+
 ## 0.4.0 (2026-12-21): composite signature, renewal of the time-stamp, omega-nucleo-comune 0.8.0
 
 - 0.3.1 was never released: its entries below come out with 0.4.0.

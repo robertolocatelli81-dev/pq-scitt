@@ -27,7 +27,7 @@ Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA
   (`renewal.json`, format `omega-renewal/1` of omega-nucleo-comune, after RFC 4998 §5.2), so that the time still holds
   when the algorithms of the first token are disallowed. Every key of the path of a token, the anchor's included, must
   be admitted on the day of the check, or for a renewed link on the day of the next link, by rule 6 of
-  omega-nucleo-comune 0.8.0 (RSA of 2048 to 2999 bits only up to 2028-12-31). The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
+  omega-nucleo-comune 0.9.0 (RSA of 2048 to 2999 bits only up to 2028-12-31), and since 0.5.0 the anchor is held to the rules of the other issuers (validity, extensions, path length). The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
 - `pq_scitt.ed25519_keys`, `pq_scitt.ed25519_order`: refuse Ed25519 public keys and signature R values of small
   order, keys outside the prime-order subgroup and non-canonical encodings (RFC 8032 §5.1.3), before the signature
   equation is checked.
@@ -60,7 +60,7 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
   2026-11-08 from a larger private code base by the same author; 0.1.1 and 0.1.2 fix the defects listed in `CHANGELOG.md`;
   0.3.0 adds the time-stamp of an export; 0.3.1 (dated 2026-12-12) was never released, its changes come out with 0.4.0
   (dated 2026-12-21, released when the tag `v0.4.0` has its GitHub release): the composite signature and the renewal
-  of the time-stamp.
+  of the time-stamp; 0.5.0 (not released yet) changes which certification paths of a time-stamp token are accepted.
 - **One maintainer** (Roberto Locatelli). No independent review outside the author's own process yet.
 - **Tests** of version 0.1.0, measured on 2026-11-08 on Linux x86-64 in clean virtual environments, against the **installed wheel**
   (dependencies from `requirements/ci.txt`): Python 3.10.22, 3.11.2, 3.12.15, 3.13.15 and 3.14.8, each 243 unittest
@@ -80,7 +80,7 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
   missing service fails it): SoftHSM2 through OpenSC's `pkcs11-tool` and a Transit server, the official OpenBao 2.7.4
   binary (MPL-2.0; HashiCorp Vault is BUSL-1.1 since 1.15). Versions: Ubuntu packages SoftHSM2 2.6.1-2.2ubuntu3 and
   OpenSC 0.25.0~rc1-1ubuntu0.2 (pinned); Homebrew SoftHSM2 2.7.0 and OpenSC 0.27.1 (Homebrew installs the current
-  formula, no version pin; the job prints it); on Windows SoftHSM2 2.7.0 built from its commit ad79831a and the OpenSC
+  formula, no version pin; the job prints it); on Windows SoftHSM2 2.7.0 built from the commit of its tag, 13e6e86b, and the OpenSC
   0.27.1 MSI (sha256 checked); OpenBao by sha256 from its GPG-signed checksums. On Windows the tests use the system's
   own means: named pipes instead of FIFOs, the NUL device, ACLs instead of file modes, Git Bash's `sh`.
 - **Conformance measurements** that can be repeated from this repository (run from `tests/`, package installed):
@@ -90,6 +90,7 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
 | SLH-DSA (FIPS 205) against NIST ACVP: 2 SLH-DSA-SHA2-128f sigGen vectors from usnistgov/ACVP-Server (1 external/pure, 1 internal), see `NOTICE` | pure: the anchor signature is byte-identical to the vector and verifies, the Bare interface refuses it; internal: verifies only as a legacy v1 anchor | `python -m unittest test_anchor_slhdsa_fips205` (needs `slh-dsa`) |
 | Ed25519 against Wycheproof `ed25519_test.json` (210 cases) | 117/117 valid accepted, 64/64 invalid refused, 29/29 «acceptable» (small- or mixed-order keys) refused by the key check; the `cryptography` library alone accepts those 29 | `python -m unittest test_wycheproof_ed25519` |
 | RFC 9162 Merkle tree roots for 1 to 8 leaves, transparency-dev/merkle vectors | equal | `python -m unittest test_scitt.TestRoundTrip.test_vettori_rfc6962` |
+| Certification paths of a time-stamp token against x509-limbo, 9810 cases (2026-12-24; the 42 MB suite is not in the repository, the CI job `limbo` downloads it) | 28 cases use inputs this verifier does not have (CRL, a depth asked by the caller); 8838 of the other 9782 answered as x509-limbo expects; the other 944 are listed by kind, with the reason, in `tests/test_limbo.py` | `PQ_LIMBO=limbo.json python -m unittest test_limbo` |
 | AWS SigV4 signing key, AWS's published test vector | equal | `python -m unittest test_kms_http` |
 
   Only two ACVP vectors and one parameter set are in the repository: this is a check of the signing interface, not
