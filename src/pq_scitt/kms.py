@@ -241,8 +241,9 @@ def _ed25519_da_ec_point(punto: bytes, parametri: bytes) -> bytes:
 
 def _p11_solo_regolare(module: str) -> None:
     """0.5.0: a path that exists and is not a regular file is refused (a FIFO held dlopen until the time limit). A name
-    that is not a path here is left to the loader, which searches its own folders."""
-    if os.path.exists(module) and not os.path.isfile(module):
+    without a folder is left to the loader, which searches its own folders: what has that name in the current folder is
+    not read here."""
+    if os.path.dirname(module) and os.path.exists(module) and not os.path.isfile(module):
         raise RuntimeError(f"PKCS#11 module {module!r} is not a regular file")
 
 

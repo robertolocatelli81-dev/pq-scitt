@@ -26,10 +26,11 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
 - Security: the salts file was asked with mode 0600 and what it got was not read back: on a volume whose modes come
   from the mount (vfat) that mode is not kept, and the salts would be readable by others. The salts file, the secret of
   `pq-scitt anchor gen` and its `--keydir` folder are now read back; one that is not private is refused before a byte
-  of the secret is written, and the file is removed. Tests: `TestPrivateReadBack` in `tests/test_anchor_keytool.py`
+  of the secret is written, and the file is removed. A `--keydir` folder that another user owns is refused as well
+  (0.4.0 did not read the owner of the folder). Tests: `TestPrivateReadBack` in `tests/test_anchor_keytool.py`
   and `test_un_volume_che_non_tiene_il_modo` in `tests/test_scitt.py` (such a volume is simulated, not mounted).
 - Fixed: a FIFO given as the PKCS#11 `module` held the call until its time limit (60 s by default); a path that exists
-  and is not a regular file is refused at once.
+  and is not a regular file is refused at once (a name without a folder is left to the loader, as in 0.4.0).
 - Fixed: `anchor gen` left a descriptor open, and on Windows would have left the temporary file, when a new file could
   not be wrapped for writing.
 - Fixed: `check_tree.py` started `git` and `gitleaks` by name: with a relative folder in `PATH`, and on Windows even without

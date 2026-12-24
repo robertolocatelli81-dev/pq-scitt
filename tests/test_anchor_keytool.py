@@ -405,8 +405,10 @@ class TestPrivateReadBack(_Base):
     access list passes before it: what was made is read back, and nothing secret is written where it is not private."""
 
     def refused(self, patch, what):
-        with patch, self.assertRaises(keytool.Refused) as cm:
+        with patch, unittest.mock.patch.object(keytool.os, "fdopen") as wrapped, \
+                self.assertRaises(keytool.Refused) as cm:
             keytool.write_whole(os.path.join(self.d, "s"), b"secret", private=True)
+        wrapped.assert_not_called()   # refused before the file is opened for writing: not a byte of the secret
         self.assertIn("cannot be kept private", str(cm.exception), what)
         self.assertEqual(os.listdir(self.d), [], what)
 
@@ -431,6 +433,30 @@ class TestPrivateReadBack(_Base):
             keytool.private_dir(self.keys)
         self.assertIn("is not private", str(cm.exception))
         keytool.private_dir(self.keys)   # positive control
+
+    @unittest.skipIf(os.name == "nt", "POSIX: the folder is read back by descriptor; Windows sets its list by path")
+    def test_the_folder_read_back_is_the_folder_closed(self):
+        other = os.path.join(self.d, "other")
+        os.mkdir(other, 0o700)
+        for put in (lambda p: os.symlink(other, p), lambda p: os.close(os.open(p, os.O_WRONLY | os.O_CREAT, 0o600))):
+            os.mkdir(self.keys)
+
+            def swapped(p, mode, put=put):   # between the chmod and the read-back: a link, then a private file
+                os.rmdir(p)
+                put(p)
+            with unittest.mock.patch.object(keytool.os, "chmod", swapped), self.assertRaises(OSError):
+                keytool.private_dir(self.keys)
+            os.unlink(self.keys)
+        fds, real = [], os.open
+
+        def record(*a, **kw):
+            fds.append(real(*a, **kw))
+            return fds[-1]
+        with unittest.mock.patch.object(keytool.os, "open", record):
+            keytool.private_dir(self.keys)
+        self.assertEqual(len(fds), 1)
+        with self.assertRaises(OSError):   # the descriptor of the folder is closed
+            os.fstat(fds[0])
 
     def test_what_filepriv_refuses_is_not_written(self):
         self.refused(unittest.mock.patch.object(keytool.filepriv, "problema", lambda fd, st: "another account"), "any")

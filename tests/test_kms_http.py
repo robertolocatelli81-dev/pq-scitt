@@ -126,6 +126,14 @@ class TestLimiteDiTempoPkcs11(unittest.TestCase):
             with self.assertRaises(RuntimeError) as c:   # pkcs11-tool would load it too
                 k.Pkcs11Backend(fifo, "t", "k", pin="env:PQ_TEST_PIN")
         self.assertIn("is not a regular file", str(c.exception))
+        before = os.getcwd()   # a name without a folder is the loader's: a folder of that name here is not the module
+        self.addCleanup(os.chdir, before)
+        os.chdir(d)
+        os.mkdir("bare.so")
+        k._p11_solo_regolare("bare.so")
+        with self.assertRaises(RuntimeError):   # positive control: the same folder, named by a path
+            k._p11_solo_regolare(os.path.join(".", "bare.so"))
+        os.chdir(before)
 
 
 class TestFiglioPkcs11Chiuso(unittest.TestCase):

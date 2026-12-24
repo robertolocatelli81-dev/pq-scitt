@@ -58,26 +58,38 @@ class ProgramsByAbsolutePath(unittest.TestCase):
             return run(argv, *a, **kw)
         before = os.getcwd()
         self.addCleanup(os.chdir, before)
-        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as d:
-            run([shutil.which("git"), "-C", repo, "init", "-q"], check=True)
-            for n in ("git", "gitleaks"):
-                p = os.path.join(d, n + (".bat" if os.name == "nt" else ""))
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as d, \
+                tempfile.TemporaryDirectory() as tools:
+            git = shutil.which("git")   # before the chdir: on Windows a search by name looks in the current folder first
+            self.assertTrue(os.path.isabs(git), git)
+            run([git, "-C", repo, "init", "-q"], check=True)
+            planted = "@echo off\r\necho x > planted_ran\r\n" if os.name == "nt" else "#!/bin/sh\n: > planted_ran\n"
+            quiet = "@exit /b 0\r\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n"   # a gitleaks that finds nothing
+            for folder, n, text in ((d, "git", planted), (d, "gitleaks", planted), (tools, "gitleaks", quiet)):
+                p = os.path.join(folder, n + (".bat" if os.name == "nt" else ""))
                 with open(p, "w", encoding="utf-8", newline="") as f:
-                    f.write("@echo off\r\necho x > planted_ran\r\n" if os.name == "nt" else "#!/bin/sh\n: > planted_ran\n")
+                    f.write(text)
                 os.chmod(p, 0o755)
             os.chdir(d)
-            git = os.path.dirname(shutil.which("git", path=os.environ["PATH"]))
-            with mock.patch.dict(os.environ, PATH=os.pathsep.join((".", git))), \
+            with mock.patch.dict(os.environ, PATH=os.pathsep.join((".", tools, os.path.dirname(git)))), \
                     mock.patch.object(ct.subprocess, "run", record):
-                self.assertTrue(shutil.which("gitleaks"))   # positive control: a search by name finds the planted one
+                # positive control: a search by name finds the planted one
+                self.assertFalse(os.path.isabs(shutil.which("gitleaks")))
                 defects = []
                 self.assertEqual(ct.file_del_repo(repo), [])
-                ct.gitleaks(repo, defects)
-            planted = os.path.exists("planted_ran")
+                ct.gitleaks(repo, defects)   # git rev-parse, then the gitleaks of `tools`
+            was_run = os.path.exists("planted_ran")
             os.chdir(before)
-        self.assertFalse(planted)
+        self.assertFalse(was_run)
+        self.assertEqual(defects, [])
         self.assertEqual([x for x in ran if not os.path.isabs(x)], [])
-        self.assertNotEqual(ran, [])
+        self.assertEqual([os.path.splitext(os.path.basename(x))[0].lower() for x in ran], ["git", "git", "gitleaks"])
+
+    def test_git_missing_is_said(self):
+        ct = _check_tree()
+        with mock.patch.object(ct, "_programma", return_value=None), self.assertRaises(SystemExit) as c:
+            ct.file_del_repo(".")
+        self.assertIn("git not found", str(c.exception))
 
 
 if __name__ == "__main__":
