@@ -1,4 +1,4 @@
-# Time-stamp of an export: rules (0.3.0; renewal 0.4.0)
+# Time-stamp of an export: rules (0.3.0; renewal 0.4.0; path 0.5.0)
 
 An export says when it was signed (`iat`) on the signer's word. With a time-stamp token of a third party (RFC 3161), put
 in the export as RFC 9921 says, the verifier knows a time at which the signatures already existed.
@@ -22,22 +22,59 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
 6. The token: DER only; one signer; `message-digest` and `content-type` attributes; the ESS signing-certificate
    attribute names the signer's certificate; signature RSA PKCS#1 v1.5 (2048 bits or more) or ECDSA on P-256, P-384 or
    P-521 with SHA-256, SHA-384 or SHA-512; the certificate has the critical extended key usage time-stamping and no
-   other. The chain goes from the signer to an anchor of `--tsa-ca` through the certificates of the token; every
-   certificate below the anchor is valid **at the time of the token**, not today; issuers are CAs that may sign
-   certificates, within their path length, with a key of the same kinds as the TSA's (RSA of 2048 bits or more, or
-   ECDSA on P-256, P-384 or P-521; since 0.4.0, the anchor included: 0.3.0 checked only the TSA's key) (each certificate is tried once: a chain built to be met again at another
-   length can be refused). Since 0.4.0 the key of every certificate of the path, the TSA's, each intermediate's and
-   the anchor's, must also be admitted by rule 6 of "A check by openssl" of omega-nucleo-comune 0.8.0
-   (`path_key_problem`, after ECCG Agreed Cryptographic Mechanisms v3.0, ETSI TS 119 312 V2.1.1 and EU DSS 6.5.2) on
-   the day of the check (`verify`: the day of the clock; `verifica_token(..., adesso)` and
-   `verifica_cartella(..., adesso=)`: the day of `adesso`): RSA of 3000 bits or more on every day, RSA of 2048 to 2999
-   bits only before 2029-01-01 (up to 2028-12-31), and an RSA exponent odd with 2^16 < e < 2^256. A key is taken only
-   when both rules take it. An issuer whose key is not admitted on that day is skipped when the path is built, so
-   another certificate of the same name can complete it; a critical extension outside basicConstraints, keyUsage and extKeyUsage, or
-   name constraints, is refused because this verifier does not apply them. An anchor is an issuer: the TSA's own
-   certificate given as an anchor is not accepted, and the validity of an anchor is not checked. The certificates are
-   read by the `cryptography` library, which admits some encodings that are not DER; the rest of the token is read
+   other. Its certification path is the one of rule 6a, and every key of it is admitted by rule 6b. The certificates
+   are read by the `cryptography` library, which admits some encodings that are not DER; the rest of the token is read
    here. Reasons: `marca_fuori_forma`, `marca_impronta`, `marca_non_valida`.
+
+   **6a, the path** (version 0.5.0; what 0.4.0 did is in the table below). It goes from the signer to an anchor of
+   `--tsa-ca` through the certificates of the token, with at most 8 issuers, the anchor included. An anchor is an
+   issuer: the TSA's own certificate given as an anchor is not accepted. Every certificate of the path, the anchor
+   included:
+   - is valid **at the time of the token**, not today;
+   - has no critical extension outside basicConstraints, keyUsage and extKeyUsage, and no name constraints, critical
+     or not: this verifier does not apply them, so it refuses them;
+   - is signed with SHA-256, SHA-384 or SHA-512, the anchor excepted: its own signature is not verified, nothing rests
+     on it.
+
+   Every issuer, the anchor included, is a CA (basicConstraints); its keyUsage, when there is one, has keyCertSign; its
+   extKeyUsage, when there is one, critical or not, has time-stamping or anyExtendedKeyUsage; its path length, when
+   there is one, is not less than the number of intermediate certificates below it, self-issued ones not counted
+   (RFC 5280 §4.2.1.9 and §6.1.4 (l); self-issued: subject and issuer hold the same attributes with the same text, so a
+   name that differs only in case, which §7.1 calls the same, is counted).
+
+   Of the paths that satisfy all this the verifier takes a shortest one; it finds one whenever there is one, except
+   that one token has a bounded number of RSA keys tested (6b).
+
+   The anchor is held to these rules by choice. For RFC 5280 (May 2008, Proposed Standard, read with its errata on
+   rfc-editor.org on 2026-12-24) an anchor is information, a name and a key (§6.1.1 (d)), and a self-signed certificate
+   that carries it is not part of the path (§6.1); on what else the certificate says, §6.2 as replaced by RFC 6818 §4
+   leaves implementations "free to make use of any additional information that is included in a trust anchor
+   representation, or to ignore such information". A limit written in the anchor and ignored without a word is what
+   this verifier does not do: it applies it or refuses. RFC 5280 gives no rule on the extKeyUsage of an issuer; the one
+   above is this verifier's.
+
+   | | 0.4.0 | 0.5.0 |
+   |---|---|---|
+   | anchor not valid at the time of the token | accepted | refused |
+   | anchor with an extension not applied (critical) or name constraints | accepted | refused |
+   | path length of the anchor exceeded | accepted | refused |
+   | self-issued intermediate under a path length | counted | not counted |
+   | issuer with an extKeyUsage without time-stamping | accepted | refused |
+   | a certificate that can be reached by several branches | tried once, a valid path could be missed | every path within the bounds |
+
+   **6b, the keys** (since 0.4.0 of every certificate of the path; 0.3.0 checked only the TSA's). RSA of 2048 bits or
+   more, or ECDSA on P-256, P-384 or P-521, **and** admitted by rule 6 of "A check by openssl" of omega-nucleo-comune
+   0.9.0 (`path_key_problem`, after ECCG Agreed Cryptographic Mechanisms v3.0, ETSI TS 119 312 V2.1.1 and EU DSS
+   6.5.2) on the day of the check (`verify`: the day of the clock; `verifica_token(..., adesso)` and
+   `verifica_cartella(..., adesso=)`: the day of `adesso`): RSA of 3000 bits or more on every day, RSA of 2048 to 2999
+   bits only before 2029-01-01 (up to 2028-12-31), and an RSA exponent odd with 2^16 < e < 2^256. Since 0.5.0, on every
+   day: an RSA modulus of 8192 bits at most that passes tests 3 to 5 of NIST SP 800-89 §5.3.3 (odd, no factor under 752,
+   not a prime, not a power); 0.4.0 did not ask it. Under a prime modulus anyone can compute the private key: 0.4.0
+   accepted a token whose anchor was an RSA key with a prime modulus, 0.5.0 refuses it (`rsa_key` in the detail). One
+   token has RSA keys tested up to a sum of 1024, where each certificate reached with an RSA key counts
+   (bits / 1024, rounded up)^3: two of 8192 bits, sixteen of 4096; beyond it a key is not admitted. A key is taken only
+   when both rules take it. An issuer whose key is not admitted on that day is skipped when the path is built, so
+   another certificate of the same name can complete it.
 7. T = genTime plus the accuracy of the token (an accuracy not stated counts as 0), rounded up to the second: the time
    the verifier prints. An accuracy of 2^31 seconds or more is refused (`marca_fuori_forma`). Profile 2:
    an `iat` after T is refused (`iat_dopo_marca`); T after the end of the validity of a key is refused
@@ -84,7 +121,7 @@ copied unchanged.
     ECDSA only with the hash of its curve (ES256 on P-256, ES384 on P-384, ES512 on P-521). A signature it cannot name
     (for example ECDSA on P-384 with SHA-256, which rule 6 accepts) makes the link fail. Each link must be followed by
     the next one in a year in which none of its algorithms is disallowed (`renewed_too_late`), and the last one must
-    not be disallowed now (`expired`). Since 0.4.0 the keys of rule 6 follow the same order: the keys of the path of
+    not be disallowed now (`expired`). Since 0.4.0 the keys of rule 6b follow the same order: the keys of the path of
     link n are judged on the day of T of link n+1 (`renewed_too_late: links[n]` when one is not admitted then; the
     token of the receipt, when it is link 0, is judged so and not on the day of the check), those
     of the last link on the day of the check (`expired: links[n]`). A path of RSA of 2048 bits is thus renewed by
