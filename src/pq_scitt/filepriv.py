@@ -1,4 +1,4 @@
-"""pq_scitt/filepriv.py — private files (key files, salts files) on POSIX and on Windows (0.1.1).
+"""pq_scitt/filepriv.py — private files (key files, salts files) on POSIX and on Windows (0.1.1), macOS access lists (0.5.0).
 
 The rule is the same on both systems; the means differ:
   - owner: the running user. POSIX: st_uid == geteuid(). Windows: the owner SID of the file is the SID of the user of
@@ -7,10 +7,13 @@ The rule is the same on both systems; the means differ:
   - nobody else may access the file. POSIX: no group or other bit (mode & 0o077 == 0). Windows: every access-allowed
     entry of the DACL is for the owner, the user, the token's default owner, SYSTEM (S-1-5-18), Administrators
     (S-1-5-32-544) or OWNER RIGHTS (S-1-3-4): the accounts that can read a 0600 file on POSIX too (root). A NULL DACL,
-    an entry for anyone else, or an entry of another type = refused;
+    an entry for anyone else, or an entry of another type = refused. macOS: the mode, and no entry in the access list
+    of the file (an entry is evaluated before the mode; a folder's entry marked file_inherit is copied to the files
+    made in it);
   - not a link. POSIX: O_NOFOLLOW. Windows: os.lstat before opening (a symbolic link or another reparse point is
     refused) and the same file identity (st_dev, st_ino) on the open descriptor;
-  - a new private file (salts). POSIX: O_EXCL|O_NOFOLLOW with mode 0600. Windows: CreateFileW CREATE_NEW with
+  - a new private file (salts). POSIX: O_EXCL|O_NOFOLLOW with mode 0600, then what the file really is is
+    read back (on vfat the mode comes from the mount). Windows: CreateFileW CREATE_NEW with
     FILE_FLAG_OPEN_REPARSE_POINT (an existing link is never followed) and a protected DACL with one entry, the user,
     given at creation.
 Any other system (neither POSIX nor Windows) = refused with the reason. Standard library only (ctypes on Windows).
@@ -20,11 +23,13 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import sys
 from typing import Optional
 
 WINDOWS = os.name == "nt"
 POSIX = (not WINDOWS) and hasattr(os, "O_NOFOLLOW") and hasattr(os, "geteuid")
 SUPPORTATO = WINDOWS or POSIX
+MACOS = sys.platform == "darwin"
 
 # Windows: accounts that may hold an access-allowed entry besides the owner (they can read a 0600 file on POSIX too)
 SID_AMMESSI = frozenset({"S-1-5-18", "S-1-5-32-544", "S-1-3-4"})
@@ -221,6 +226,30 @@ def descrivi(fd: int) -> dict:
         k.LocalFree(sd)
 
 
+# ------------------------------------------------------------------ macOS (ctypes, libSystem)
+
+def _acl_macos(fd: int) -> bool:
+    """macOS: whether the open file or folder has access-list entries. True when the list cannot be read. (From
+    `_acl_has_entries` of omega-cra-evol, same author.)"""
+    import ctypes
+    try:
+        c = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        c.acl_get_fd_np.restype = ctypes.c_void_p
+        c.acl_get_fd_np.argtypes = (ctypes.c_int, ctypes.c_int)
+        c.acl_get_entry.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))
+        c.acl_free.argtypes = (ctypes.c_void_p,)
+        ctypes.set_errno(0)
+        acl = c.acl_get_fd_np(fd, 0x100)                  # ACL_TYPE_EXTENDED
+        if not acl:
+            return ctypes.get_errno() != errno.ENOENT     # ENOENT: there is no list
+        try:
+            return c.acl_get_entry(acl, 0, ctypes.byref(ctypes.c_void_p())) == 0   # ACL_FIRST_ENTRY: 0 = one exists
+        finally:
+            c.acl_free(acl)
+    except (AttributeError, OSError):
+        return True
+
+
 # ------------------------------------------------------------------ API
 
 def apri_in_lettura(percorso: str):
@@ -257,18 +286,21 @@ def problema(fd: int, st: os.stat_result) -> Optional[str]:
         return "the owner is not the running user"
     if st.st_mode & 0o077:
         return "permissions %o, no permissions for group and others (e.g. 0600 or 0400)" % stat.S_IMODE(st.st_mode)
+    if MACOS and _acl_macos(fd):
+        return "permissions: macOS access-list entries, evaluated before the mode (ls -le shows them, chmod -N removes them)"
     return None
 
 
 def crea_privato(percorso: str) -> int:
     """A NEW file (O_EXCL, never through a link) that only the running user can access, open for writing."""
     if POSIX:
-        return os.open(percorso, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    if not WINDOWS:
+        fd = os.open(percorso, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    elif WINDOWS:
+        fd = _crea_windows(percorso)
+    else:
         raise NonPrivato("this system has neither POSIX nor Windows file ownership")
-    fd = _crea_windows(percorso)
     try:
-        motivo = _problema_windows(fd)
+        motivo = problema(fd, os.fstat(fd))
         if motivo:
             raise NonPrivato(motivo)
     except BaseException:

@@ -2779,6 +2779,100 @@ class TestFilePrivati(unittest.TestCase):
             sx.carica_firmatario("file:" + p, sx.ALG_ED25519)
         self.assertIn("permissions", str(c.exception))
 
+    @unittest.skipIf(os.name == "nt", "POSIX modes; Windows reads the access list back in _crea_windows")
+    def test_un_volume_che_non_tiene_il_modo(self):
+        """0.5.0: on vfat the mode comes from the mount: the salts file is refused, before a byte, and removed."""
+        from unittest import mock
+        p, vero = os.path.join(self.d, "sali"), os.open
+
+        def come_vfat(*a, **kw):
+            fd = vero(*a, **kw)
+            os.fchmod(fd, 0o755)
+            return fd
+        with mock.patch.object(filepriv.os, "open", come_vfat), self.assertRaises(sx.ExportError) as c:
+            sx.scrivi_sali([b"\x00" * 32], p)
+        self.assertIn("permissions 755", str(c.exception))
+        self.assertFalse(os.path.exists(p))
+        sx.scrivi_sali([b"\x00" * 32], p)                                  # positive control
+
+    @unittest.skipIf(os.name == "nt", "macOS access lists, simulated on POSIX; Windows has its own")
+    def test_lista_di_accesso_macos(self):
+        """0.5.0: an entry of a macOS access list is evaluated before the mode: 0600 with an entry is not private.
+        Simulated on every POSIX system; read for real below."""
+        from unittest import mock
+        chiave = os.path.join(self.d, "k")
+        with os.fdopen(filepriv.crea_privato(chiave), "w") as f:
+            f.write("11" * 32)
+        for voci in (True, False):
+            sali = os.path.join(self.d, "sali%d" % voci)
+            with mock.patch.object(filepriv, "MACOS", True), mock.patch.object(filepriv, "_acl_macos", lambda fd: voci):
+                if not voci:                                              # positive control: no entries, taken
+                    sx.carica_firmatario("file:" + chiave, sx.ALG_ED25519)
+                    sx.scrivi_sali([b"\x00" * 32], sali)
+                    continue
+                for f in (lambda: sx.carica_firmatario("file:" + chiave, sx.ALG_ED25519),
+                          lambda: sx.scrivi_sali([b"\x00" * 32], sali)):
+                    with self.assertRaises(sx.ExportError) as c:
+                        f()
+                    self.assertIn("chmod -N", str(c.exception))
+                self.assertFalse(os.path.exists(sali))
+
+    def test_lettura_della_lista_macos(self):
+        """The libSystem calls with a stand-in: entries = True, an empty list or ENOENT = False, anything else = True."""
+        import ctypes
+        import errno
+        from unittest import mock
+
+        class F:
+            def __init__(self, fn):
+                self.fn = fn
+
+            def __call__(self, *a):
+                return self.fn(*a)
+
+        def libreria(acl, err, prima, liberate):
+            def leggi(fd, tipo):
+                self.assertEqual(tipo, 0x100)
+                ctypes.set_errno(err)
+                return acl
+            return mock.Mock(acl_get_fd_np=F(leggi), acl_free=F(liberate.append),
+                             acl_get_entry=F(lambda a, i, p: 0 if (a, i) == (acl, 0) and prima else -1))
+        for acl, err, prima, atteso in ((1234, 0, True, True), (1234, 0, False, False),
+                                        (None, errno.ENOENT, False, False), (None, errno.EBADF, False, True),
+                                        (None, 0, False, True)):
+            liberate = []
+            with mock.patch.object(ctypes, "CDLL", return_value=libreria(acl, err, prima, liberate)):
+                self.assertIs(filepriv._acl_macos(3), atteso, (acl, err, prima))
+            self.assertEqual(liberate, [acl] if acl else [])
+        with mock.patch.object(ctypes, "CDLL", side_effect=OSError(2, "image not found")):
+            self.assertIs(filepriv._acl_macos(3), True)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS: chmod +a")
+    def test_lista_ereditata_macos_misurata(self):
+        """A folder with "everyone allow read,file_inherit": the salts file is refused there and nothing is left; in a
+        folder without entries it is written; a key file given an entry afterwards is refused."""
+        import subprocess
+        from pq_scitt.anchors import keytool
+        aperta, chiusa = os.path.join(self.d, "aperta"), os.path.join(self.d, "chiusa")
+        os.mkdir(aperta)
+        os.mkdir(chiusa)
+        subprocess.run(["/bin/chmod", "+a", "everyone allow read,file_inherit", aperta], check=True)
+        with self.assertRaises(sx.ExportError) as c:
+            sx.scrivi_sali([b"\x00" * 32], os.path.join(aperta, "sali"))
+        self.assertIn("chmod -N", str(c.exception))
+        for f in (lambda: keytool.private_dir(aperta),
+                  lambda: keytool.write_whole(os.path.join(aperta, "s"), b"x", private=True)):
+            with self.assertRaises(keytool.Refused):
+                f()
+        self.assertEqual(os.listdir(aperta), [])
+        p = os.path.join(chiusa, "k")
+        sx.scrivi_sali([b"\x00" * 32], p)                                  # positive control
+        keytool.private_dir(chiusa)
+        subprocess.run(["/bin/chmod", "+a", "everyone allow read", p], check=True)
+        with self.assertRaises(sx.ExportError) as c:
+            sx.carica_firmatario("file:" + p, sx.ALG_ED25519)
+        self.assertIn("chmod -N", str(c.exception))
+
     def test_altro_sistema_rifiuta(self):
         """Neither POSIX nor Windows (simulated): a key file and a salts file are refused with the reason."""
         from unittest import mock

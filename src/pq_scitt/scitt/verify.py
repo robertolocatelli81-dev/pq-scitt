@@ -355,7 +355,7 @@ def dettaglio_rinnovo(e: "Esito") -> str:
     return e.dettaglio
 
 
-def _politica_v2(p: dict, alg_statement: int, chiave_ts, chiave_politica):
+def _politica_v2(p: dict, chiave_ts, chiave_politica):
     """Amendment 9b: closed shape of the /2 policy. Returns {kid: (dal, fino)} and the set of revoked kids.
     The anchors (shape, kid, iss) are then checked by the common loop. Out of shape = ValueError."""
     if (set(p) != sx.CHIAVI_POLITICA_2 or not isinstance(p["ts"], dict) or set(p["ts"]) != sx.CHIAVI_TS_POLITICA_2
@@ -458,7 +458,7 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
         versione = {sx.PROFILO: 1, sx.PROFILO_2: 2}[p["profilo"]]
         validita, revocate = {}, set()
         if versione == 2:
-            validita, revocate = _politica_v2(p, alg_statement, chiave_ts, chiave_politica)
+            validita, revocate = _politica_v2(p, chiave_ts, chiave_politica)
         # Amendment 6d: closed shape of the policy, extra keys do not pass silently.
         elif set(p) != sx.CHIAVI_POLITICA or not isinstance(p["ts"], dict) or set(p["ts"]) != sx.CHIAVI_TS_POLITICA:
             raise ValueError

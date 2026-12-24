@@ -635,7 +635,7 @@ def _controllo(radici, giorni, visti: list):
         try:
             m, algoritmi, certi = _verifica(token, lambda h: imprint if h == nome else None, radici,
                                             None if giorni is None else giorni[n])
-        except MarcaError:
+        except MarcaError:   # classe-ok: C9 None is the contract: verify_renewal refuses the link (bad_stamp)
             return None
         visti[n] = (m.entro, certi)
         return None if None in algoritmi else (m.entro, tuple(algoritmi))
@@ -673,7 +673,7 @@ def verifica_rinnovo(dati: bytes, firma: bytes, radici, adesso: Optional[int] = 
         raise MarcaError("rinnovo_non_valido", str(e)) from None
     fine = _fine_chiavi(visti[-1][1])
     if fine is not None:
-        anno = (date.fromisoformat(fine) - timedelta(days=1)).year
+        anno = (date.fromisoformat(fine) - timedelta(days=1)).year   # classe-ok: C13 a constant of the core's registry
         r["renew_by"] = anno if r["renew_by"] is None else min(r["renew_by"], anno)
     return r
 

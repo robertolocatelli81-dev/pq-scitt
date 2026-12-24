@@ -18,6 +18,23 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   binds no identity. The key and the R of the signature now pass `pq_scitt.ed25519_keys.signature_problem` first, as
   in `pq-scitt verify` (`checkpoint_chiave_ed25519_rifiutata` in the reason). Tests: `TestSignedCheckpoint` in
   `tests/test_verify_ledger_full.py` (2; with the `ledger/verify.py` of 0.4.0 neither passes).
+- Security: on macOS an entry of a file's access list is evaluated before its mode, and a folder's entry marked
+  `file_inherit` is copied to the files made in it. 0.4.0 read the mode only: a key file with such an entry was taken as
+  private. A key file, a salts file or an anchor secret with any entry is now refused (`chmod -N` removes them), a
+  "deny" entry included. Tests in `TestFilePrivati` (`tests/test_scitt.py`): simulated on every POSIX system, with a
+  real `chmod +a` on the macOS jobs of the CI.
+- Security: the salts file was asked with mode 0600 and what it got was not read back: on a volume whose modes come
+  from the mount (vfat) that mode is not kept, and the salts would be readable by others. The salts file, the secret of
+  `pq-scitt anchor gen` and its `--keydir` folder are now read back; one that is not private is refused before a byte
+  of the secret is written, and the file is removed. Tests: `TestPrivateReadBack` in `tests/test_anchor_keytool.py`
+  and `test_un_volume_che_non_tiene_il_modo` in `tests/test_scitt.py` (such a volume is simulated, not mounted).
+- Fixed: a FIFO given as the PKCS#11 `module` held the call until its time limit (60 s by default); a path that exists
+  and is not a regular file is refused at once.
+- Fixed: `anchor gen` left a descriptor open, and on Windows would have left the temporary file, when a new file could
+  not be wrapped for writing.
+- Fixed: `check_tree.py` started `git` and `gitleaks` by name: with a relative folder in `PATH`, and on Windows even without
+  one, a program of that name in the current folder could be the one run. Both are now looked up by
+  `which_absolute` of the core. Test: `ProgramsByAbsolutePath` in `tests/test_check_tree_newline.py`.
 - Changed: the anchor (`--tsa-ca`) is held to the rules of the other issuers. 0.4.0 did not read its validity, its path
   length, its name constraints and its critical extensions; now an anchor that was not valid at the time of the token,
   whose path length is exceeded, that has name constraints or a critical extension this verifier does not apply is

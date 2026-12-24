@@ -104,7 +104,8 @@ def _private_json(path: str) -> dict:
 
 def private_dir(path: str) -> None:
     """A folder only its owner can enter: 0700 on POSIX, the owner-only access list on Windows (the equivalent: a mode
-    there only sets the read-only attribute). An existing folder is closed the same way; a link is refused."""
+    there only sets the read-only attribute). An existing folder is closed the same way; a link is refused,
+    and so is a folder that is not private after that (filepriv.problema: a volume without modes, a macOS access list)."""
     try:
         os.mkdir(path, 0o700)
     except FileExistsError:
@@ -115,22 +116,38 @@ def private_dir(path: str) -> None:
         nfiles._owner_only(path, folder=True)
     else:
         os.chmod(path, 0o700)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            why = filepriv.problema(fd, os.fstat(fd))
+        finally:
+            os.close(fd)
+        if why:
+            raise Refused("folder %s is not private: %s" % (path, why))
 
 
 def _prepare(path: str, data: bytes, private: bool) -> str:
     """A new complete file beside `path` (unpredictable name, O_EXCL, never through a link, fsync'ed). private: mode
-    0600 on POSIX and the owner-only access list on Windows from the first byte (_nucleo.files.create_private)."""
+    0600 on POSIX and the owner-only access list on Windows from the first byte (_nucleo.files.create_private);
+    what the file really is is read back before a byte is written (filepriv.problema), and it is removed if not private."""
     folder, name = os.path.split(os.path.abspath(path))
     if private:
         fd, tmp = nfiles.create_private(folder, "." + name + ".", ".tmp")
     else:
         fd, tmp = nfiles.create_exclusive(folder, "." + name + ".", ".tmp", 0o644)
+    f = None
     try:
-        with os.fdopen(fd, "wb") as f:
+        why = filepriv.problema(fd, os.fstat(fd)) if private else None
+        if why:
+            raise Refused("%s cannot be kept private in this folder: %s" % (name, why))
+        f = os.fdopen(fd, "wb")
+        with f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
     except BaseException:
+        if f is None:   # Windows does not remove a file still open
+            with contextlib.suppress(OSError):   # fdopen may have closed it as it failed
+                os.close(fd)
         _drop(tmp)
         raise
     return tmp
@@ -198,7 +215,7 @@ def writers_lock(ledger: str, wait_s: float = 120.0):
     """Exclusive lock on `<real path of the ledger>.scrittori.lock` (POSIX flock; Windows msvcrt.locking on its first
     byte, the equivalent): the lock OMEGA's PersistentLedger takes before it appends or rotates. Fail-closed."""
     path = os.path.realpath(ledger) + WRITERS_LOCK
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)   # classe-ok: C112 lock file, nothing is written in it
     try:
         deadline = time.monotonic() + wait_s
         while True:

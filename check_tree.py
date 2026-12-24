@@ -23,6 +23,7 @@ missing files removed; it prints every change (review them in the diff), then ru
 """
 import ast
 import hashlib
+import importlib.util
 import os
 import re
 import secrets
@@ -60,9 +61,25 @@ def sha256(p):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def _programma(nome):
+    """Absolute path of an external program, or None: never the one of the current folder (which_absolute of the copied
+    core, read from its file: the package need not be installed, and its __init__ is not run)."""
+    spec = importlib.util.spec_from_file_location("nucleo_programs", os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "src", RADICE_PACCHETTO, "_nucleo", "programs.py"))
+    programs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(programs)
+    return programs.which_absolute(nome)
+
+
+def git(radice, *argomenti, **kw):
+    exe = _programma("git")
+    if exe is None:
+        raise SystemExit("ERROR git not found on an absolute folder of PATH")
+    return subprocess.run([exe, "-C", radice, *argomenti], **kw)
+
+
 def file_del_repo(radice):
-    r = subprocess.run(["git", "-C", radice, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                       capture_output=True)
+    r = git(radice, "ls-files", "-z", "--cached", "--others", "--exclude-standard", capture_output=True)
     if r.returncode != 0:
         raise SystemExit("ERROR git ls-files: " + r.stderr.decode(errors="replace").strip())
     # a file deleted from the working tree but still in the git index is not in the repository any more: it is then
@@ -176,12 +193,12 @@ def controlla_stringhe(percorso, testo, difetti):
 
 
 def gitleaks(radice, difetti):
-    exe = shutil.which("gitleaks")
+    exe = _programma("gitleaks")
     if not exe:
         difetti.append("gitleaks_missing: install it (the secret scan is never skipped)")
         return
     comandi = [[exe, "dir", radice, "--no-banner", "--redact", "--exit-code", "1"]]
-    if subprocess.run(["git", "-C", radice, "rev-parse", "--verify", "-q", "HEAD"], capture_output=True).returncode == 0:
+    if git(radice, "rev-parse", "--verify", "-q", "HEAD", capture_output=True).returncode == 0:
         comandi.append([exe, "git", radice, "--no-banner", "--redact", "--exit-code", "1"])
     for c in comandi:
         r = subprocess.run(c, capture_output=True, text=True)
@@ -259,7 +276,7 @@ def controllo_positivo(radice):
         for p in file_del_repo(radice) + [ELENCO]:
             os.makedirs(os.path.join(d, os.path.dirname(p)), exist_ok=True)
             shutil.copy2(os.path.join(radice, p), os.path.join(d, p))
-        subprocess.run(["git", "-C", d, "init", "-q"], check=True)
+        git(d, "init", "-q", check=True)
         return d
 
     def aggiungi(d, p, testo):
@@ -267,7 +284,7 @@ def controllo_positivo(radice):
             f.write(testo)
 
     def indicizza(d):   # the deleted file stays in the git index, as in a clone where it was not "git rm"-ed
-        subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+        git(d, "add", "-A", check=True)
 
     def segna(d, p, valore, kind=None, origine=None):   # rewrite the columns of the line of p (None = as it is)
         with open(os.path.join(d, ELENCO), encoding="utf-8") as f:

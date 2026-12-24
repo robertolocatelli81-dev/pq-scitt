@@ -104,6 +104,29 @@ class TestLimiteDiTempoPkcs11(unittest.TestCase):
             f.chiama({"op": "pub"}, "x")
         self.assertIn("ended", str(c.exception))
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no equivalent: Windows has no FIFO inside a folder")
+    def test_a_fifo_as_the_module_is_refused_at_once(self):
+        """0.5.0: dlopen of a FIFO waited for a writer until the time limit of the call."""
+        import shutil
+        import tempfile
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        fifo = os.path.join(d, "module.so")
+        os.mkfifo(fifo)
+        f = k._Pkcs11Figlio(20.0)
+        for module, why in ((fifo, "is not a regular file"), (d, "is not a regular file"),
+                            (os.path.join(d, "absent.so"), "cannot be loaded")):   # the loader's own answer, as before
+            with self.assertRaises(RuntimeError) as c:
+                f.chiama({"op": "pub", "module": module, "token": "t", "key": "k"}, "read public key")
+            self.assertIn(why, str(c.exception))
+        with mock.patch.object(k, "which_absolute", return_value="/usr/bin/pkcs11-tool"), \
+                mock.patch.dict(os.environ, PQ_TEST_PIN="1234"):
+            k.Pkcs11Backend(os.path.join(d, "absent.so"), "t", "k", pin="env:PQ_TEST_PIN")
+            with self.assertRaises(RuntimeError) as c:   # pkcs11-tool would load it too
+                k.Pkcs11Backend(fifo, "t", "k", pin="env:PQ_TEST_PIN")
+        self.assertIn("is not a regular file", str(c.exception))
+
 
 class TestFiglioPkcs11Chiuso(unittest.TestCase):
     """NEMESIS 24/11/2026: the child process of the PKCS#11 calls."""

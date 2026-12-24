@@ -239,16 +239,24 @@ def _ed25519_da_ec_point(punto: bytes, parametri: bytes) -> bytes:
     raise ValueError("CKA_EC_POINT of %d bytes is neither 04 20 + 32 bytes nor 32 raw bytes" % len(punto))
 
 
+def _p11_solo_regolare(module: str) -> None:
+    """0.5.0: a path that exists and is not a regular file is refused (a FIFO held dlopen until the time limit). A name
+    that is not a path here is left to the loader, which searches its own folders."""
+    if os.path.exists(module) and not os.path.isfile(module):
+        raise RuntimeError(f"PKCS#11 module {module!r} is not a regular file")
+
+
 def _p11_carica(module: str):
     """ctypes.CDLL of a PKCS#11 module. Windows (Python >= 3.8 does not search PATH for the dependencies of a DLL):
     the dependencies are found in the module's own folder (ctypes loads a full path with
     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) or in the folders listed in PQ_PKCS11_DLL_DIRS (os.pathsep-separated)."""
     import ctypes
+    _p11_solo_regolare(module)
     if os.name == "nt":
         for d in filter(None, os.environ.get("PQ_PKCS11_DLL_DIRS", "").split(os.pathsep)):
             os.add_dll_directory(d)
     try:
-        return ctypes.CDLL(module)
+        return ctypes.CDLL(module)   # classe-ok: C72 _p11_solo_regolare refused a FIFO above
     except OSError as e:
         raise RuntimeError(f"PKCS#11 module {module!r} cannot be loaded: {str(e)[:160]}") from None
 
@@ -582,6 +590,7 @@ class Pkcs11Backend:
             raise ValueError("pin must be 'env:VARNAME' (argv PINs leak via ps)")
         if not os.environ.get(pin[4:]):
             raise RuntimeError(_ENV_UNSET % "PIN (pin=env:VAR)")
+        _p11_solo_regolare(module)   # here too: pkcs11-tool loads it as well
         self._module, self._token, self._key, self._pin = module, token, key, pin
         self._timeout = timeout
         self._figlio = _Pkcs11Figlio(timeout, pin[4:])

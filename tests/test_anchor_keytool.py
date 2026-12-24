@@ -400,6 +400,54 @@ class TestReview20261206(_Base):
         self.assertEqual(self.manifest(ledger), {"segments": 5})
 
 
+class TestPrivateReadBack(_Base):
+    """0.5.0: the mode asked for is not always the mode a file gets (on vfat it comes from the mount) and on macOS an
+    access list passes before it: what was made is read back, and nothing secret is written where it is not private."""
+
+    def refused(self, patch, what):
+        with patch, self.assertRaises(keytool.Refused) as cm:
+            keytool.write_whole(os.path.join(self.d, "s"), b"secret", private=True)
+        self.assertIn("cannot be kept private", str(cm.exception), what)
+        self.assertEqual(os.listdir(self.d), [], what)
+
+    def setUp(self):
+        super().setUp()
+        keytool.write_whole(os.path.join(self.d, "s"), b"secret", private=True)   # positive control: private, written
+        os.unlink(os.path.join(self.d, "s"))
+
+    @unittest.skipIf(os.name == "nt", "POSIX modes; on Windows the access list is read back (the test below)")
+    def test_a_volume_that_does_not_keep_the_mode(self):
+        real = keytool.nfiles.create_private
+
+        def as_vfat(*a):
+            fd, p = real(*a)
+            os.fchmod(fd, 0o755)
+            return fd, p
+        self.refused(unittest.mock.patch.object(keytool.nfiles, "create_private", as_vfat), "vfat")
+        os.mkdir(self.keys)
+        os.chmod(self.keys, 0o755)
+        with unittest.mock.patch.object(keytool.os, "chmod", lambda p, m: None), \
+                self.assertRaises(keytool.Refused) as cm:   # a chmod that changes nothing
+            keytool.private_dir(self.keys)
+        self.assertIn("is not private", str(cm.exception))
+        keytool.private_dir(self.keys)   # positive control
+
+    def test_what_filepriv_refuses_is_not_written(self):
+        self.refused(unittest.mock.patch.object(keytool.filepriv, "problema", lambda fd, st: "another account"), "any")
+
+    def test_the_descriptor_is_closed_when_it_cannot_be_wrapped(self):
+        fds = []
+
+        def no_wrapper(fd, mode):
+            fds.append(fd)
+            raise MemoryError
+        with unittest.mock.patch.object(keytool.os, "fdopen", no_wrapper), self.assertRaises(MemoryError):
+            keytool.write_whole(os.path.join(self.d, "s"), b"secret", private=True)
+        self.assertEqual(os.listdir(self.d), [])
+        with self.assertRaises(OSError):
+            os.fstat(fds[0])
+
+
 class TestLockAndCli(_Base):
     def test_the_writers_lock_excludes_a_second_holder(self):
         ledger = os.path.join(self.d, "l.jsonl")
