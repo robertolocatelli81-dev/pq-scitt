@@ -369,7 +369,7 @@ class Programs(Base):
         with mock.patch.object(kms, "which_absolute", return_value=tool), \
                 mock.patch.dict(os.environ, {"PQ_TEST_PIN": PASSWORD}):
             be = kms.Pkcs11Backend("/m.so", "t", "k", pin="env:PQ_TEST_PIN")
-            with mock.patch.object(kms.subprocess, "run",
+            with mock.patch.object(kms.subprocess, "run",   # classe-ok: C123 kms._run passes cmd and the rest by name
                                    lambda cmd, **kw: seen.append((cmd, kw.get("env"))) or
                                    subprocess.CompletedProcess(cmd, 0, b"", b"")):
                 be._run(["--list-objects"], login=True)
