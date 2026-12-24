@@ -17,7 +17,7 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   checkpoint anyone can write. It had to be a key the user gave as trusted, or any key with `--checkpoint-tofu`, which
   binds no identity. The key and the R of the signature now pass `pq_scitt.ed25519_keys.signature_problem` first, as
   in `pq-scitt verify` (`checkpoint_chiave_ed25519_rifiutata` in the reason). Tests: `TestSignedCheckpoint` in
-  `tests/test_verify_ledger_full.py` (2; with the code of 0.4.0 both fail).
+  `tests/test_verify_ledger_full.py` (2; with the `ledger/verify.py` of 0.4.0 neither passes).
 - Changed: the anchor (`--tsa-ca`) is held to the rules of the other issuers. 0.4.0 did not read its validity, its path
   length, its name constraints and its critical extensions; now an anchor that was not valid at the time of the token,
   whose path length is exceeded, that has name constraints or a critical extension this verifier does not apply is
