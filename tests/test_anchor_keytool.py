@@ -168,6 +168,20 @@ class TestBackfillVerify(_Base):
         rc, out, _ = run("backfill", self.ledger, "--keydir", self.keys)   # again: nothing to add, still valid
         self.assertEqual((rc, json.loads(out)["anchors_added"]), (0, 0))
 
+    @unittest.skipUnless(slh_dsa._oqs_available(PARAM), "needs liboqs-python with SLH_DSA_PURE_SHA2_128F")
+    def test_the_same_with_a_key_of_liboqs(self):
+        """backfill signs with liboqs; verify answers the same through liboqs and through slh-dsa"""
+        self.assertEqual(run("gen", "--keydir", self.keys, "--param", PARAM, "--backend", "oqs", "--force")[0], 0)
+        rc, out, err = run("backfill", self.ledger, "--keydir", self.keys)
+        self.assertEqual((rc, json.loads(out)["anchors_added"]), (0, 2), err)
+        for oqs in (True, False):
+            with unittest.mock.patch.object(slh_dsa, "_oqs_available", return_value=oqs):
+                rc, out, _ = run("verify", self.ledger, "--keydir", self.keys)
+                self.assertEqual((rc, json.loads(out)["valid"]), (0, 2), out)
+        with open(os.path.join(self.d, self.manifest(self.ledger)["segments"][0]["file"]), "ab") as f:
+            f.write(b"\0")
+        self.assertEqual(run("verify", self.ledger, "--keydir", self.keys)[0], 1)
+
     def test_verify_without_pin_is_a_usage_error(self):
         self.assertEqual(run("verify", self.ledger)[0], 2)
         self.assertEqual(run("verify", self.ledger, "--pub", "ABC")[0], 2)

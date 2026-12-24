@@ -17,10 +17,31 @@
     },
     {
       "id": "softhsm2",
+      "kind": "github-release",
+      "ref": "softhsm/SoftHSMv2",
+      "pinned": "2.7.0",
+      "why": "SoftHSM2 built for the Windows HSM tests (the CI fetches the commit of this tag, 13e6e86b, by its hash)"
+    },
+    {
+      "id": "liboqs",
+      "kind": "github-release",
+      "ref": "open-quantum-safe/liboqs",
+      "pinned": "0.17.0",
+      "why": "the liboqs backend of the SLH-DSA anchors, built by the CI (tarball sha256 pinned there)"
+    },
+    {
+      "id": "liboqs-python",
+      "kind": "pypi",
+      "ref": "liboqs-python",
+      "pinned": "0.17.0",
+      "why": "the binding of that backend (requirements/oqs.txt, hash-pinned)"
+    },
+    {
+      "id": "x509-limbo",
       "kind": "github-commit",
-      "ref": "softhsm/SoftHSMv2@main",
-      "pinned": "ad79831aee06c4c6bde13c3f14d9cc6c4913281f",
-      "why": "SoftHSM2 built for the Windows HSM tests (commit pinned in the CI)"
+      "ref": "C2SP/x509-limbo@main:limbo.json",
+      "pinned": "5a527272010712a5f27ba70eaacb3cc3e72f30cd",
+      "why": "the test suite of tests/test_limbo.py (Apache-2.0; the project makes no releases); the CI downloads it, sha256 pinned in the test"
     },
     {
       "id": "openbao",

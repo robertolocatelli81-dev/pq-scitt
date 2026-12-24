@@ -57,7 +57,7 @@ _KEYS_V1 = frozenset({"schema", "param", "root", "ts", "sig", "pub"})      # + o
 # ---------------------------------------------------------------------------
 
 def _oqs_mech(param_name: str) -> str:
-    """Canonical name ('sha2_256f') → liboqs 0.16 mechanism ('SLH_DSA_PURE_SHA2_256F')."""
+    """Canonical name ('sha2_256f') → liboqs mechanism ('SLH_DSA_PURE_SHA2_256F')."""
     return "SLH_DSA_PURE_" + param_name.upper()
 
 

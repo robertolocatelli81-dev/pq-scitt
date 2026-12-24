@@ -19,28 +19,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, windows-2025]   # macOS is the job test-macos below: the same steps, at most 4 at a time
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         slh: ["with", "without"]
-        include:   # macOS on Intel (x86-64, cryptography built from source), the newest macOS on Arm, Linux and Windows on Arm
-          - {os: macos-15-intel, python: "3.10", slh: "with"}
-          - {os: macos-15-intel, python: "3.14", slh: "without"}
-          - {os: macos-26-intel, python: "3.10", slh: "without"}
-          - {os: macos-26-intel, python: "3.14", slh: "with"}
-          - {os: macos-latest, python: "3.10", slh: "without"}
-          - {os: macos-latest, python: "3.14", slh: "with"}
+        include:   # Linux and Windows on Arm
           - {os: ubuntu-24.04-arm, python: "3.10", slh: "without"}
           - {os: ubuntu-24.04-arm, python: "3.14", slh: "with"}
           - {os: windows-11-arm, python: "3.11", slh: "without"}   # the oldest with a build for Windows on Arm
           - {os: windows-11-arm, python: "3.14", slh: "with"}
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - name: Rust and OpenSSL, to build cryptography (macOS on Intel; no wheel there since 49.0.0)
+      - &rust-openssl
+        name: Rust and OpenSSL, to build cryptography (macOS on Intel; no wheel there since 49.0.0)
         if: runner.os == 'macOS' && runner.arch == 'X64'
         shell: bash
         run: |
@@ -122,14 +117,14 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/softhsm
-          key: softhsm2-ad79831aee06c4c6bde13c3f14d9cc6c4913281f-windows-${{ runner.arch == 'ARM64' && '11-arm64' || '2025-x64' }}-openssl-eddsa-v2
-      - name: SoftHSM2 2.7.0 from source (Windows, commit ad79831a, vcpkg OpenSSL)
+          key: softhsm2-13e6e86b83748fef74046dbf0c91f664b7acc1c3-windows-${{ runner.arch == 'ARM64' && '11-arm64' || '2025-x64' }}-openssl-eddsa-v2
+      - name: SoftHSM2 2.7.0 from source (Windows, the commit of the tag 2.7.0, 13e6e86b, vcpkg OpenSSL)
         if: runner.os == 'Windows' && steps.softhsm-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           if [ "$RUNNER_ARCH" = ARM64 ]; then arch=arm64; else arch=x64; fi
           src="$RUNNER_TEMP/softhsm-src"; out="$RUNNER_TEMP/softhsm"; vcpkg="$VCPKG_INSTALLATION_ROOT"
-          git init -q "$src" && git -C "$src" fetch -q --depth 1 https://github.com/softhsm/SoftHSMv2 ad79831aee06c4c6bde13c3f14d9cc6c4913281f
+          git init -q "$src" && git -C "$src" fetch -q --depth 1 https://github.com/softhsm/SoftHSMv2 13e6e86b83748fef74046dbf0c91f664b7acc1c3
           git -C "$src" checkout -q FETCH_HEAD
           "$vcpkg/vcpkg" install "openssl:$arch-windows"
           cmake -S "$src" -B "$src/build" -A "$arch" -DCMAKE_TOOLCHAIN_FILE="$vcpkg/scripts/buildsystems/vcpkg.cmake" \
@@ -198,3 +193,127 @@ jobs:
           if grep -q "skipped 'no openssl" unittest.log; then echo "openssl is missing on this runner"; exit 1; fi
           if grep -q "skipped 'no scitt-cose" unittest.log; then echo "scitt-cose is missing on this runner"; exit 1; fi
           python -B test_verify_ledger.py
+
+  test-macos:
+    # the steps of `test` on macOS. GitHub runs at most 5 macOS jobs at a time for the account and cancels jobs that wait
+    # too long for a runner: 4 here plus 1 of liboqs-macos
+    name: test (${{ matrix.os }}, ${{ matrix.python }}, slh ${{ matrix.slh }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [macos-15]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        slh: ["with", "without"]
+        include:   # macOS on Intel (x86-64, cryptography built from source), the newest macOS on Arm
+          - {os: macos-15-intel, python: "3.10", slh: "with"}
+          - {os: macos-15-intel, python: "3.14", slh: "without"}
+          - {os: macos-26-intel, python: "3.10", slh: "without"}
+          - {os: macos-26-intel, python: "3.14", slh: "with"}
+          - {os: macos-latest, python: "3.10", slh: "without"}
+          - {os: macos-latest, python: "3.14", slh: "with"}
+    steps: *test-steps
+
+  liboqs:
+    # the liboqs backend of the SLH-DSA anchors (liboqs-python), crossed with slh-dsa; a missing backend is a failure
+    name: liboqs (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+        python: ["3.14"]
+        include:
+          - {os: ubuntu-24.04, python: "3.10"}
+    steps: &liboqs-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - *rust-openssl
+      - name: Install (hash-pinned)
+        shell: bash
+        run: |
+          python -m pip install --require-hashes -r requirements/ci.txt
+          python -m pip install --require-hashes -r requirements/oqs.txt
+          python -m pip install --no-deps .
+      - name: liboqs 0.17.0 from source, sha256 checked (shared library, SLH-DSA only)
+        shell: bash
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/oqs.tgz" https://github.com/open-quantum-safe/liboqs/archive/refs/tags/0.17.0.tar.gz
+          python - "$RUNNER_TEMP/oqs.tgz" 1f80061524a1db057e18197492cb5dc7aeea6210d24050fb314e2c94c22e11e7 <<'PY'
+          import hashlib, sys
+          got = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()
+          if got != sys.argv[2]:
+              sys.exit("sha256 of liboqs: %s, expected %s" % (got, sys.argv[2]))
+          PY
+          cd "$RUNNER_TEMP"
+          tar xzf oqs.tgz
+          # Windows: the project's own toolchain files, by an absolute path (a relative one is read from the build
+          # folder). On Arm, CMAKE_C_FLAGS replaces the defaults of MSVC: they are written again, with - because Git
+          # Bash rewrites /DWIN32 into a path. As in omega-sigillo-strati, whose CI builds liboqs on the same systems
+          W=(); T="$(cygpath -m "$PWD" 2>/dev/null || pwd)/liboqs-0.17.0/.CMake"
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Windows-X64) W=(--toolchain "$T/toolchain_windows_amd64.cmake" -DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE) ;;
+            Windows-ARM64) W=(--toolchain "$T/toolchain_windows_arm64.cmake" -DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE
+                              "-DCMAKE_C_FLAGS=-DWIN32 -D_WINDOWS -D__ORDER_LITTLE_ENDIAN__=1234 -D__ORDER_BIG_ENDIAN__=4321 -D__BYTE_ORDER__=1234") ;;
+          esac
+          M=""; for h in sha2 shake; do for n in 128 192 256; do for v in s f; do M="$M;SIG_slh_dsa_pure_${h}_$n$v"; done; done; done
+          cmake -S liboqs-0.17.0 -B oqsb ${W[@]+"${W[@]}"} -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DOQS_BUILD_ONLY_LIB=ON \
+                -DOQS_USE_OPENSSL=OFF "-DOQS_MINIMAL_BUILD=${M#;}" -DCMAKE_INSTALL_PREFIX="$PWD/oqs" -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build oqsb --config Release --parallel 4
+          cmake --install oqsb --config Release
+          echo "OQS_INSTALL_PATH=$RUNNER_TEMP/oqs" >> "$GITHUB_ENV"
+      - name: Tests of the anchors, liboqs required
+        shell: bash
+        env:
+          PQ_REQUIRE_OQS: "1"
+        run: |
+          # not found, liboqs-python would clone and build one of its own: the version and the 12 sets say which it is
+          test -d "$OQS_INSTALL_PATH/lib"
+          python -c 'import oqs; print(oqs.oqs_version()); m = oqs.get_enabled_sig_mechanisms(); assert oqs.oqs_version() == "0.17.0" and len(m) == 12, m'
+          cd tests
+          python -B -m unittest -v test_anchor_slhdsa_fips205 test_anchor_keytool 2>&1 | tee unittest.log
+          grep -E "^Ran [0-9]+ tests" unittest.log
+          grep -o "skipped '.*'" unittest.log | sort | uniq -c || true
+          if grep -q "skipped .*liboqs" unittest.log; then echo "a test of liboqs was skipped"; exit 1; fi
+
+  liboqs-macos:
+    name: liboqs (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1   # with the 4 of test-macos, 5 macOS jobs at a time
+      matrix:
+        os: [macos-15, macos-15-intel]
+        python: ["3.14"]
+    steps: *liboqs-steps
+
+  limbo:
+    # x509-limbo on the certification paths of a time-stamp token (tests/test_limbo.py); limbo.json is not in the repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install (hash-pinned)
+        run: |
+          python -m pip install --require-hashes -r requirements/ci.txt
+          python -m pip install --no-deps .
+      - name: limbo.json of the pinned commit, every case
+        shell: bash
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/limbo.json" https://raw.githubusercontent.com/C2SP/x509-limbo/5a527272010712a5f27ba70eaacb3cc3e72f30cd/limbo.json
+          cd tests
+          PQ_LIMBO="$RUNNER_TEMP/limbo.json" python -B -m unittest -v test_limbo 2>&1 | tee unittest.log
+          if grep -q "skipped" unittest.log; then echo "limbo was skipped"; exit 1; fi

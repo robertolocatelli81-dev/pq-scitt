@@ -136,6 +136,55 @@ class TestInteroperabilitaV2(unittest.TestCase):
             self.assertTrue(A._verify_raw(other, "sha2_128f", an["pub"], body, bytes.fromhex(an["sig"])), be)
 
 
+class TestLiboqs(unittest.TestCase):
+    """0.5.0: the liboqs backend itself. PQ_REQUIRE_OQS=1 (the CI jobs that build liboqs): missing is a failure."""
+
+    def setUp(self):
+        if not (HAVE_SLH and HAVE_OQS_128F):
+            if os.environ.get("PQ_REQUIRE_OQS") == "1":
+                self.fail("PQ_REQUIRE_OQS=1 but slh-dsa or liboqs-python with SLH_DSA_PURE_SHA2_128F is missing")
+            self.skipTest("needs slh-dsa and liboqs-python with SLH_DSA_PURE_SHA2_128F")
+
+    def test_every_parameter_set_both_ways(self):
+        for param in sorted(A.PARAMS):
+            # slh-dsa signs in Python: only the fast sets, a slow one takes seconds
+            for be, altro in (("oqs", "slhdsa"), ("slhdsa", "oqs"))[:2 if param.endswith("f") else 1]:
+                with self.subTest(param, be=be):
+                    ak = A.AnchorKey.generate(param, be)
+                    self.assertEqual(ak.backend, be)
+                    sig = ak.sign(b"message")
+                    pub = ak.pub_bytes().hex()
+                    for v in (be, altro):
+                        self.assertTrue(A._verify_raw(v, param, pub, b"message", sig), v)
+                        self.assertFalse(A._verify_raw(v, param, pub, b"messagf", sig), v)
+                        self.assertFalse(A._verify_raw(v, param, pub, b"message", sig[:-1] + bytes([sig[-1] ^ 1])), v)
+                        for corta in (b"", sig[:15], sig[:-1], sig + b"\0"):
+                            self.assertFalse(A._verify_raw(v, param, pub, b"message", corta), (v, len(corta)))
+
+    def test_acvp(self):
+        for caso, atteso in (("1/7", True), ("13/115", False)):       # external/pure; internal: not a pure signature
+            c = FIX[caso]
+            self.assertIs(A._verify_raw("oqs", "sha2_128f", c["pk"], bytes.fromhex(c["message"]),
+                                        bytes.fromhex(c["signature"])), atteso, caso)
+
+    def test_auto_takes_it_and_the_secret_comes_back(self):
+        ak = A.AnchorKey.generate("sha2_128f")
+        self.assertEqual(ak.backend, "oqs")
+        di_nuovo = A.AnchorKey.from_secret(json.loads(json.dumps(ak.export_secret())))
+        an = A.create_anchor("cd" * 32, di_nuovo)
+        self.assertEqual((an["backend"], an["pub"]), ("oqs", ak.pub_bytes().hex()))
+        self.assertTrue(A.verify_anchor(an, ak))
+        self.assertTrue(A.verify_anchor({**an, "backend": "slhdsa"}, ak))
+        self.assertFalse(A.verify_anchor({**an, "root": "ce" * 32}, ak))
+        self.assertFalse(A.verify_anchor(an, A.AnchorKey.generate("sha2_128f")))
+
+    def test_every_anchor_verified_by_liboqs_alone(self):
+        with mock.patch.object(A, "_slhdsa_available", side_effect=AssertionError("slh-dsa touched")):
+            an = A.create_anchor("ab" * 32, A.AnchorKey.generate("sha2_256f"))
+            self.assertTrue(A.verify_anchor(an))
+            self.assertFalse(A.verify_anchor({**an, "ts": an["ts"] + 1}))
+
+
 class _ImportOqsEsce:
     """Finder that simulates liboqs-python without liboqs: `import oqs` ends with SystemExit (measured 08/11)."""
     def find_spec(self, name, path=None, target=None):
