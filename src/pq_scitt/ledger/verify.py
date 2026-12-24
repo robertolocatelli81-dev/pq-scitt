@@ -6,7 +6,8 @@ pq-scitt · pq_scitt/ledger/verify.py — Standalone ledger verifier
 
 Independently verifies a hash-chained ledger (`*.jsonl`) using only stdlib (hashlib, json,
 sys, argparse) and a single companion file, also stdlib-only: `pq_scitt/strict_json.py`, the
-strict reader. A line with repeated members, NaN, Infinity, BOM, excessive depth, non-UTF-8
+strict reader (a signed checkpoint, `--checkpoint`, also needs `cryptography` and, since 0.5.0,
+`pq_scitt/ed25519_keys.py` with `pq_scitt/_nucleo/ed25519_order.py`). A line with repeated members, NaN, Infinity, BOM, excessive depth, non-UTF-8
 bytes, or that is not an object is an error with a reason: FAIL, never a crash and never a skipped line.
 
 Verified schema:
@@ -320,7 +321,14 @@ def _load_checkpoint_anchor(cp_path: str, trusted_pub_hex: Optional[str] = None,
             return meta
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from pq_scitt import ed25519_keys
         raw = trusted_raw if trusted_raw is not None else bytes.fromhex(cp["pub"])
+        # 0.5.0: under a key of small order (01 00...00) a signature of identity and zero verifies every checkpoint
+        problema = ed25519_keys.signature_problem(raw, bytes.fromhex(cp["sig"]))
+        if problema:
+            meta["sig_verified"] = False
+            meta["reason"] = "checkpoint_chiave_ed25519_rifiutata: " + problema
+            return meta
         pub = Ed25519PublicKey.from_public_bytes(raw)
         pub.verify(bytes.fromhex(cp["sig"]), payload)
         if trusted_raw is not None:

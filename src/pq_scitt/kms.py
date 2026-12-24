@@ -1221,7 +1221,8 @@ def _main_cmd(a) -> int:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         from cryptography.exceptions import InvalidSignature
         try:
-            Ed25519PublicKey.from_public_bytes(bytes.fromhex(be.public_key_hex())).verify(sig, msg)
+            # a self-test of the backend's own fresh signature: nothing of others is accepted on it
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(be.public_key_hex())).verify(sig, msg)   # classe-ok: C146 self-test
         except InvalidSignature:
             raise RuntimeError("the backend signature does not verify with the backend public key") from None
         emit(json.dumps({"selftest": "ok", **be.describe()}, indent=1))

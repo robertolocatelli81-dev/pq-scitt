@@ -438,5 +438,73 @@ class TestCaccia20261124(_TmpMixin):
             self.assertEqual(r["verdict"], "FAIL", strano)
             self.assertFalse(r["idx_monotonic"])
 
+try:
+    from cryptography.hazmat.primitives import serialization as _S
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as _Ed25519PrivateKey
+except ImportError:   # the rest of this file is the stdlib-only verifier
+    _Ed25519PrivateKey = None
+
+
+@unittest.skipUnless(_Ed25519PrivateKey, "needs cryptography: a signed checkpoint is verified with it")
+class TestSignedCheckpoint(_TmpMixin):
+    """--checkpoint with --checkpoint-pubkey: the signature is verified, and (0.5.0) not under a key of small order."""
+    IDENTITA = "01" + "00" * 31                     # the neutral point: as a key and as R, with S = 0, verifies anything
+
+    def setUp(self):
+        super().setUp()
+        self.k = _Ed25519PrivateKey.generate()
+        self.pub = self.k.public_key().public_bytes(_S.Encoding.Raw, _S.PublicFormat.Raw).hex()
+        self.chain, prev = [], GENESIS_PREV
+        for i in range(3):
+            self.chain.append(_sealed_idx_entry(i, {"n": i}, prev))
+            prev = self.chain[-1]["self_hash"]
+
+    def checkpoint(self, corpo, pub, sig=None):
+        payload = json.dumps(corpo, sort_keys=True, separators=(",", ":")).encode()
+        fd, p = tempfile.mkstemp(suffix=".checkpoint")
+        with os.fdopen(fd, "w") as f:
+            json.dump(dict(corpo, **({} if pub is None else {"pub": pub}),
+                           sig=self.k.sign(payload).hex() if sig is None else sig), f)
+        self._paths.append(p)
+        return p
+
+    def esito(self, corpo, pub, sig=None, registro=None, scritta="", **kw):
+        """`pub`: the trusted key; `scritta`: the key written in the checkpoint (default the same, None: none)"""
+        r = verify_ledger(self.ledger(registro or self.chain),
+                          checkpoint_path=self.checkpoint(corpo, pub if scritta == "" else scritta, sig),
+                          **({"checkpoint_pubkey": pub} if not kw else kw))
+        return r["verdict"], r["anchor"]["checks"]["checkpoint"]
+
+    def test_signature_verified_with_the_trusted_key(self):
+        corpo = {"count": 3, "last_hash": self.chain[-1]["self_hash"], "ts": 1}
+        v, m = self.esito(corpo, self.pub)
+        self.assertEqual((v, m["sig_verified"]), ("PASS", True))
+        firma = self.k.sign(json.dumps(corpo, sort_keys=True, separators=(",", ":")).encode()).hex()
+        v, m = self.esito(dict(corpo, count=2), self.pub, firma)                   # the body is not the one signed
+        self.assertEqual((v, m["sig_verified"], m["reason"]), ("FAIL", False, "firma_non_valida"))
+        v, m = self.esito(corpo, self.pub, self.IDENTITA + "00" * 32)              # R of small order under a good key
+        self.assertEqual((v, m["sig_verified"], m["reason"]),
+                         ("FAIL", False, "checkpoint_chiave_ed25519_rifiutata: small_order_r"))
+        v, m = self.esito(corpo, self.pub, scritta=None)                           # no key written there: the trusted one
+        self.assertEqual((v, m["sig_verified"], m.get("reason")), ("PASS", True, None))
+        v, m = self.esito(corpo, self.pub, scritta="ab" * 32)                      # another key written there
+        self.assertEqual((v, m["sig_verified"], m["reason"]), ("FAIL", False, "checkpoint_pub_diversa_dalla_chiave_attesa"))
+
+    def test_a_trusted_key_of_small_order_signs_nothing(self):
+        """before 0.5.0: PASS for a ledger cut to one entry, under a checkpoint anyone can write"""
+        corto = self.chain[:1]
+        corpo = {"count": 1, "last_hash": corto[-1]["self_hash"], "ts": 1}
+        for kw in ({}, {"checkpoint_allow_untrusted": True}):
+            with self.subTest(kw):
+                v, m = self.esito(corpo, self.IDENTITA, self.IDENTITA + "00" * 32, registro=corto, **kw)
+                self.assertEqual((v, m["sig_verified"], m["reason"]),
+                                 ("FAIL", False, "checkpoint_chiave_ed25519_rifiutata: small_order_key"))
+        v, m = self.esito(corpo, self.IDENTITA, self.IDENTITA + "00" * 32, registro=corto, scritta=None)
+        self.assertEqual((v, m["sig_verified"], m["reason"]),
+                         ("FAIL", False, "checkpoint_chiave_ed25519_rifiutata: small_order_key"))
+        v, m = self.esito(corpo, self.pub, registro=corto, checkpoint_allow_untrusted=True)   # positive: TOFU, a real key
+        self.assertTrue(isinstance(m["sig_verified"], str) and m["sig_verified"].startswith("non verificato"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

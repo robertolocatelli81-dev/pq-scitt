@@ -50,8 +50,17 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    that carries it is not part of the path (§6.1); on what else the certificate says, §6.2 as replaced by RFC 6818 §4
    leaves implementations "free to make use of any additional information that is included in a trust anchor
    representation, or to ignore such information". A limit written in the anchor and ignored without a word is what
-   this verifier does not do: it applies it or refuses. RFC 5280 gives no rule on the extKeyUsage of an issuer; the one
-   above is this verifier's.
+   this verifier does not do: it applies it or refuses.
+
+   RFC 5280 gives no rule on the extKeyUsage of an issuer ("In general, this extension will appear only in end entity
+   certificates", §4.2.1.12); the one above is this verifier's, since 0.5.0. Why: a CA whose certificate limits it to
+   other purposes, TLS servers for example, does not certify a time-stamping authority. Measured on 2026-12-24 on a
+   path whose intermediate, or whose anchor, has an extKeyUsage of serverAuth only, the TSA's certificate being right:
+   Go's crypto/x509 (1.27.5), asked for time-stamping, refuses it ("certificate specifies an incompatible key usage");
+   `openssl verify -purpose timestampsign` (3.0.22) accepts it. On x509-limbo the rule refuses 5 cases the suite expects
+   refused and 0.4.0 accepted, and 15 chains of TLS servers the suite expects accepted (for serverAuth, not for
+   time-stamping). None of the 148 roots of a Debian 12 system store (ca-certificates 20250419~deb12u2) has such an
+   extKeyUsage.
 
    | | 0.4.0 | 0.5.0 |
    |---|---|---|

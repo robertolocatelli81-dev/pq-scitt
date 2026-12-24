@@ -11,6 +11,13 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   `path_key_problem` of omega-nucleo-comune 0.9.0 (NIST SP 800-89 §5.3.3, tests 3 to 5). One token has RSA keys tested
   up to a bound (two of 8192 bits, sixteen of 4096), then a key is not admitted: a key of 8192 bits takes about 1.4 s.
   Ed25519 and Ed448 keys, whose new reason in the core is `eddsa_point`, were already not admitted in these paths.
+- Security: `pq-scitt verify-ledger --checkpoint FILE --checkpoint-pubkey HEX` verified the checkpoint under any 32
+  bytes given as the trusted key. Under a key of small order (`01` and 31 zero bytes) the signature made of those 32
+  bytes and 32 zero bytes verifies every checkpoint: 0.4.0 answered PASS for a ledger cut to its first entry, with a
+  checkpoint anyone can write. It had to be a key the user gave as trusted, or any key with `--checkpoint-tofu`, which
+  binds no identity. The key and the R of the signature now pass `pq_scitt.ed25519_keys.signature_problem` first, as
+  in `pq-scitt verify` (`checkpoint_chiave_ed25519_rifiutata` in the reason). Tests: `TestSignedCheckpoint` in
+  `tests/test_verify_ledger_full.py` (2; with the code of 0.4.0 both fail).
 - Changed: the anchor (`--tsa-ca`) is held to the rules of the other issuers. 0.4.0 did not read its validity, its path
   length, its name constraints and its critical extensions; now an anchor that was not valid at the time of the token,
   whose path length is exceeded, that has name constraints or a critical extension this verifier does not apply is
@@ -18,7 +25,7 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   choice to the implementation.
 - Changed: an issuer, the anchor included, with an extKeyUsage without time-stamping or anyExtendedKeyUsage is refused.
   A rule of this verifier: RFC 5280 gives none, and `openssl verify -purpose timestampsign` (3.0.22) accepts an
-  intermediate for serverAuth only.
+  intermediate for serverAuth only; Go's crypto/x509 (1.27.5) refuses it. Why, and what it costs: `docs/TIMESTAMP.md`, 6a.
 - Fixed: a self-issued intermediate (a key rollover) was counted against the path length; RFC 5280 §6.1.4 (l) does not
   count it.
 - Fixed: with several branches to the same issuer (cross-certificates) a valid path could be missed, because each
@@ -27,8 +34,9 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
 - Measured: x509-limbo (Apache-2.0; commit in `SOURCES.json`), 9782 of its 9810 cases: of the 928 it expects accepted
   0.4.0 refused 805 and 0.5.0 refuses 820 (801 of them for name constraints); of the 8854 it expects refused 0.4.0
   accepted 150 and 0.5.0 accepts 124. The answers that differ are a closed list with reasons in `tests/test_limbo.py`.
-  The 1664 `.tsr` files at hand, answers of public TSAs and altered copies, get the same answer from 0.4.0 and 0.5.0.
-- Tests: `TestPath` in `tests/test_timestamp.py` (12; with the code of 0.4.0, 9 fail), among them 600 random graphs of
+  The 1668 `.tsr` files at hand on 2026-12-24 (1205 distinct), answers of public TSAs and altered copies, get the same
+  answer from 0.4.0 and 0.5.0.
+- Tests: `TestPath` in `tests/test_timestamp.py` (13; with the code of 0.4.0, 10 fail), among them 600 random graphs of
   certificates against an oracle that tries every path; `tests/test_limbo.py` (fails with the code of 0.4.0).
 - Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.9.0 (commit ff5f0e4), copied by its `nucleo_sync.py`; new
   file `ed448_order.py`.

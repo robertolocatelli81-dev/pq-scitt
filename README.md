@@ -60,7 +60,8 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
   2026-11-08 from a larger private code base by the same author; 0.1.1 and 0.1.2 fix the defects listed in `CHANGELOG.md`;
   0.3.0 adds the time-stamp of an export; 0.3.1 (dated 2026-12-12) was never released, its changes come out with 0.4.0
   (dated 2026-12-21, released when the tag `v0.4.0` has its GitHub release): the composite signature and the renewal
-  of the time-stamp; 0.5.0 (not released yet) changes which certification paths of a time-stamp token are accepted.
+  of the time-stamp; 0.5.0 (released when the tag `v0.5.0` has its GitHub release) changes which certification paths
+  of a time-stamp token are accepted and refuses a signed checkpoint under an Ed25519 key of small order.
 - **One maintainer** (Roberto Locatelli). No independent review outside the author's own process yet.
 - **Tests** of version 0.1.0, measured on 2026-11-08 on Linux x86-64 in clean virtual environments, against the **installed wheel**
   (dependencies from `requirements/ci.txt`): Python 3.10.22, 3.11.2, 3.12.15, 3.13.15 and 3.14.8, each 243 unittest
@@ -202,7 +203,7 @@ export stamped before that second and refuses one stamped later, whatever time i
   publishes `idx`, `prev_hash` and `self_hash`, so a guessed row of a predictable ledger is confirmed by its hash.
 - It does not certify anything about the content of the entries, only their integrity and who signed the export.
 - `pq_scitt/ed25519_order.py` is not constant time. That is not needed: its only inputs are public keys and signatures
-  being verified (it is called by `pq_scitt.ed25519_keys`, used only to verify: by `pq-scitt verify`, and by
+  being verified (it is called by `pq_scitt.ed25519_keys`, used only to verify: by `pq-scitt verify`, by `pq-scitt verify-ledger --checkpoint` since 0.5.0, and by
   `pq-scitt export --estendi`, which first verifies the previous export); signing goes through `cryptography` or a
   KMS/HSM backend and never passes a private key or another secret to it.
 - Not tested in this repository: AWS KMS and NetHSM against real services (the AWS SigV4 signing key is checked against

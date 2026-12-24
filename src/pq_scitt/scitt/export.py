@@ -485,7 +485,8 @@ def _firma_regge(alg: int, pub: bytes, firma: bytes, messaggio: bytes) -> bool:
         if alg == ALG_MLDSA65:
             mldsa.MLDSA65PublicKey.from_public_bytes(pub).verify(firma, messaggio)
         elif alg in (ALG_ED25519, ALG_EDDSA):
-            ed25519.Ed25519PublicKey.from_public_bytes(pub).verify(firma, messaggio)
+            # the signer's own fresh signature; the verifier asks more of the key (verify.py, ed25519_keys)
+            ed25519.Ed25519PublicKey.from_public_bytes(pub).verify(firma, messaggio)   # classe-ok: C146 own signature
         else:
             return False
     except (InvalidSignature, ValueError):

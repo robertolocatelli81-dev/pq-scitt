@@ -873,6 +873,37 @@ class TestPath(Base):
             ca = T.certificato("anchor", ca=True, chiave=T.RsaGrezza(n, math.lcm(*(q - 1 for q in primi[:quanti]))))
             with self.subTest(n.bit_length()), mock.patch.object(tm, "LAVORO_RSA", lavoro):
                 self.assertIn(atteso, self.esito(T.certificato("tsa", ca), [], ca))
+        # a key of RSA_MAX_BITS exactly, the slowest one admitted, is counted: 129 of those primes and one more
+        n, q = math.prod(primi[:129]), 1 << 8192 - math.prod(primi[:129]).bit_length()
+        while (n * q).bit_length() != 8192 or q % 65537 == 1 or any(pow(b, q - 1, q) != 1 for b in (2, 3, 5, 7)):
+            q += 1
+        ca = T.certificato("anchor", ca=True, chiave=T.RsaGrezza(n * q, math.lcm(q - 1, *(x - 1 for x in primi[:129]))))
+        self.assertEqual(ca[1].public_key().key_size, 8192)
+        tsa = T.certificato("tsa", ca)
+        for lavoro, passa in ((512, True), (511, False)):
+            with self.subTest(lavoro), mock.patch.object(tm, "LAVORO_RSA", lavoro):
+                r = self.esito(tsa, [], ca)
+                self.assertIsNone(r) if passa else self.assertIn("more RSA keys than one token has tested", r)
+
+    def test_rsa_keys_the_anchors_first_and_each_key_once(self):
+        """a twin of the anchor among the certificates of the token (same name, same key) does not take its place in
+        the count; an issuer met again (test_an_issuer_met_again...) has its key counted once"""
+        k = rsa.generate_private_key(65537, 2048)
+        ca, gemello = T.certificato("anchor", ca=True, chiave=k), T.certificato("anchor", ca=True, chiave=k)
+        tsa = T.certificato("tsa", ca)
+        for lavoro, passa in ((8, True), (7, False)):
+            with self.subTest(lavoro), mock.patch.object(tm, "LAVORO_RSA", lavoro):
+                r = self.esito(tsa, [gemello], ca)
+                self.assertIsNone(r) if passa else self.assertIn("more RSA keys than one token has tested", r)
+        ca = T.certificato("anchor", ca=True, lunghezza=2)
+        e = T.certificato("e", ca, ca=True, chiave=k)
+        p = T.certificato("p", e, ca=True)
+        n3 = T.certificato("n", e, ca=True)
+        n2 = T.certificato("n", n3, ca=True)
+        n1 = T.certificato("n", n2, ca=True)
+        breve = T.certificato("n", p, ca=True, chiave=n1[0])
+        with mock.patch.object(tm, "LAVORO_RSA", 8):
+            self.assertIsNone(self.esito(T.certificato("tsa", n1), [breve, p, n1, n2, n3, e], ca))
 
     def test_the_signer_is_not_its_own_anchor(self):
         """not even a CA whose own key verifies its signature"""
