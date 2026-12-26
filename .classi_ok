@@ -1,0 +1,1 @@
+C128 FILE_LIST.tsv:55 il manifesto è scritto da nucleo_sync.py al momento della copia, nel nucleo non esiste: «new» è il tipo vero; i 15 file della copia sono «copy» e provati da tests/test_cli.py

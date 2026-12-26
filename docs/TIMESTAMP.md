@@ -73,7 +73,7 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
 
    **6b, the keys** (since 0.4.0 of every certificate of the path; 0.3.0 checked only the TSA's). RSA of 2048 bits or
    more, or ECDSA on P-256, P-384 or P-521, **and** admitted by rule 6 of "A check by openssl" of omega-nucleo-comune
-   0.9.0 (`path_key_problem`, after ECCG Agreed Cryptographic Mechanisms v3.0, ETSI TS 119 312 V2.1.1 and EU DSS
+   0.10.0 (`path_key_problem`, after ECCG Agreed Cryptographic Mechanisms v3.0, ETSI TS 119 312 V2.1.1 and EU DSS
    6.5.2) on the day of the check (`verify`: the day of the clock; `verifica_token(..., adesso)` and
    `verifica_cartella(..., adesso=)`: the day of `adesso`): RSA of 3000 bits or more on every day, RSA of 2048 to 2999
    bits only before 2029-01-01 (up to 2028-12-31), and an RSA exponent odd with 2^16 < e < 2^256. Since 0.5.0, on every

@@ -5,8 +5,8 @@ pq-scitt · pq_scitt/ledger/verify.py — Standalone ledger verifier
 =============================================================================
 
 Independently verifies a hash-chained ledger (`*.jsonl`) using only stdlib (hashlib, json,
-sys, argparse) and a single companion file, also stdlib-only: `pq_scitt/strict_json.py`, the
-strict reader (a signed checkpoint, `--checkpoint`, also needs `cryptography` and, since 0.5.0,
+sys, argparse) and two companion files, also stdlib-only: `pq_scitt/strict_json.py`, the strict
+reader, and, since 0.5.0, `pq_scitt/ledger/standalone.py` for the reading of the command line (a signed checkpoint, `--checkpoint`, also needs `cryptography` and, since 0.5.0,
 `pq_scitt/ed25519_keys.py` with `pq_scitt/_nucleo/ed25519_order.py`). A line with repeated members, NaN, Infinity, BOM, excessive depth, non-UTF-8
 bytes, or that is not an object is an error with a reason: FAIL, never a crash and never a skipped line.
 
@@ -71,6 +71,8 @@ try:
     from pq_scitt.strict_json import leggi_file as _read_regular, loads_object as _strict_object
 except ImportError:   # origin branch: here it is the same import
     from pq_scitt.strict_json import leggi_file as _read_regular, loads_object as _strict_object
+
+from pq_scitt.ledger.standalone import Parser
 
 GENESIS_PREV = "0" * 64
 SUPPORTED_ALGOS = ("sha256", "sha3_256")
@@ -283,6 +285,11 @@ def _load_checkpoint_anchor(cp_path: str, trusted_pub_hex: Optional[str] = None,
         return meta
     meta["count"] = cp.get("count")
     meta["last_hash"] = cp.get("last_hash")
+    # 0.5.0: without one of the two that part was not compared, and without both a valid signature alone was PASS
+    if meta["count"] is None or not isinstance(meta["last_hash"], str) or not re.fullmatch("[0-9a-f]{64}", meta["last_hash"]):
+        meta["sig_verified"] = False
+        meta["reason"] = "checkpoint_senza_ancora (count, a whole number, and last_hash, 64 lowercase hex, are required)"
+        return meta
     body = {k: cp[k] for k in ("count", "last_hash", "ts", "byte_offset") if k in cp}
     payload = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
 
@@ -633,18 +640,14 @@ def _hmac_key(parser, args):
     return None
 
 
-class _Once(argparse.Action):
-    """0.1.2: an option of the HMAC key given twice is a usage error (the last one won, in silence); its value is not
-    repeated."""
-
-    def __call__(self, parser, ns, value, option=None):
-        if getattr(ns, self.dest) is not None:
-            parser.error("%s given twice" % option)
-        setattr(ns, self.dest, value)
+def _count(text: str) -> int:
+    if not re.fullmatch("[0-9]{1,18}", text) or int(text) < 1:   # 0 or less holds for every ledger: no anchor at all
+        raise argparse.ArgumentTypeError("1 or more, in digits")
+    return int(text)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = Parser(
         prog="pq-scitt verify-ledger",
         description="Independent verification of a hash-chained .jsonl ledger (Python standard library; the "
                     "signed --checkpoint also needs cryptography).",
@@ -658,17 +661,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument("--out", default=None, help="Also write the JSON receipt to a file")
     # ── OUT-OF-BAND anchors (against forge+rechain and tail truncation) ──
-    parser.add_argument("--expect-count", type=int, default=None,
+    parser.add_argument("--expect-count", type=_count, default=None,
                         help="FAILS if there are fewer than N entries (tail truncation)")
     parser.add_argument("--expect-tip", default=None,
                         help="FAILS if the last self_hash != HASH (forge+rechain / truncation)")
-    parser.add_argument("--hmac-key", default=None, action=_Once,
+    parser.add_argument("--hmac-key", default=None,
                         help="DEPRECATED (0.1.2): the key on the command line, which other users of the machine can "
                              "read in the process list; use --hmac-key-env or --hmac-key-file")
-    parser.add_argument("--hmac-key-env", default=None, metavar="VAR", action=_Once,
+    parser.add_argument("--hmac-key-env", default=None, metavar="VAR",
                         help="Name of the environment variable that holds the key (str, UTF-8) for the HMAC-SHA256 "
                              "of the tip; requires --expect-hmac")
-    parser.add_argument("--hmac-key-file", default=None, metavar="FILE", action=_Once,
+    parser.add_argument("--hmac-key-file", default=None, metavar="FILE",
                         help="Regular file holding the key (its bytes, one final LF or CRLF removed, at most 64 KiB) "
                              "for the HMAC-SHA256 of the tip; requires --expect-hmac")
     parser.add_argument("--expect-hmac", default=None,

@@ -37,6 +37,34 @@
       "why": "the binding of that backend (requirements/oqs.txt, hash-pinned)"
     },
     {
+      "id": "jose-pq-composite-sigs",
+      "kind": "ietf-draft",
+      "ref": "draft-ietf-jose-pq-composite-sigs",
+      "pinned": "07 Active",
+      "why": "the COSE form of the composite signature (docs/COMPOSITE.md follows revision 07)"
+    },
+    {
+      "id": "scitt-scrapi",
+      "kind": "ietf-draft",
+      "ref": "draft-ietf-scitt-scrapi",
+      "pinned": "11 RFC",
+      "why": "the HTTP API of a Transparency Service, RFC 10103 since 2026-12-23; not implemented here, read on 2026-12-26 for the README"
+    },
+    {
+      "id": "scitt-receipts-ccf-profile",
+      "kind": "ietf-draft",
+      "ref": "draft-ietf-scitt-receipts-ccf-profile",
+      "pinned": "08 Active",
+      "why": "receipts of the CCF ledger (the verifiable data structure it asks IANA for, 2, is refused here: vds_non_ammesso); read on 2026-12-26"
+    },
+    {
+      "id": "cose-sphincs-plus",
+      "kind": "ietf-draft",
+      "ref": "draft-ietf-cose-sphincs-plus",
+      "pinned": "13 Active",
+      "why": "SLH-DSA in COSE and JOSE (asks for -61 and -62; pure, empty context, as the anchors of anchors/slh_dsa.py, which are not COSE); read on 2026-12-26"
+    },
+    {
       "id": "x509-limbo",
       "kind": "github-commit",
       "ref": "C2SP/x509-limbo@main:limbo.json",
@@ -54,8 +82,8 @@
       "id": "omega-nucleo-fonti",
       "kind": "github-commit",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
-      "pinned": "7f2abea28a98e2c5972e202340a13456ccaf144d",
-      "why": "this check itself (.github/workflows/sources-drift.yml checks out fonti.py at this commit)"
+      "pinned": "3a7df4c2342df09924bbeb16306a82e8c337def3",
+      "why": "this check itself: the last commit that changed fonti.py (.github/workflows/sources-drift.yml checks the file out at the tag v0.10.0, 4794457, where it is the same)"
     }
   ]
 }

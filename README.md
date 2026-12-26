@@ -27,7 +27,7 @@ Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA
   (`renewal.json`, format `omega-renewal/1` of omega-nucleo-comune, after RFC 4998 §5.2), so that the time still holds
   when the algorithms of the first token are disallowed. Every key of the path of a token, the anchor's included, must
   be admitted on the day of the check, or for a renewed link on the day of the next link, by rule 6 of
-  omega-nucleo-comune 0.9.0 (RSA of 2048 to 2999 bits only up to 2028-12-31), and since 0.5.0 the anchor is held to the rules of the other issuers (validity, extensions, path length). The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
+  omega-nucleo-comune 0.10.0 (RSA of 2048 to 2999 bits only up to 2028-12-31), and since 0.5.0 the anchor is held to the rules of the other issuers (validity, extensions, path length). The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
 - `pq_scitt.ed25519_keys`, `pq_scitt.ed25519_order`: refuse Ed25519 public keys and signature R values of small
   order, keys outside the prime-order subgroup and non-canonical encodings (RFC 8032 §5.1.3), before the signature
   equation is checked.
@@ -61,7 +61,8 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
   0.3.0 adds the time-stamp of an export; 0.3.1 (dated 2026-12-12) was never released, its changes come out with 0.4.0
   (dated 2026-12-21, released when the tag `v0.4.0` has its GitHub release): the composite signature and the renewal
   of the time-stamp; 0.5.0 (released when the tag `v0.5.0` has its GitHub release) changes which certification paths
-  of a time-stamp token are accepted and refuses a signed checkpoint under an Ed25519 key of small order.
+  of a time-stamp token are accepted, refuses a signed checkpoint under an Ed25519 key of small order and closes the
+  command lines (an option given twice, without a value or by a prefix is exit 2).
 - **One maintainer** (Roberto Locatelli). No independent review outside the author's own process yet.
 - **Tests** of version 0.1.0, measured on 2026-11-08 on Linux x86-64 in clean virtual environments, against the **installed wheel**
   (dependencies from `requirements/ci.txt`): Python 3.10.22, 3.11.2, 3.12.15, 3.13.15 and 3.14.8, each 243 unittest
@@ -220,7 +221,9 @@ export stamped before that second and refuses one stamped later, whatever time i
   checks COSE signatures and RFC 9162 inclusion, not the rules of this profile (policy, key validity, revocation).
 - Signed chain tips in `verify-ledger-standalone` need `cryptovalid_tip` from cryptovalid-opencore, which is not
   included: with `--tip` and `--trusted-pubkey` the verdict is FAIL (`tip_unreadable`); with `--tip` alone the tip is
-  not checked (`tip_untrusted`) and the verdict is the bare chain's, as in the original verifier.
+  not checked (`tip_untrusted`) and the verdict is the bare chain's, as in the original verifier. Since 0.5.0
+  `--trusted-pubkey` and `--tip-not-before` without a tip are FAIL (`tip_missing`), and `--expect-ledger-id` is compared
+  with the `self_hash` of entry 0 with or without a tip.
 
 ## Tests
 
@@ -231,7 +234,8 @@ pip install --require-hashes -r requirements/ci.txt && pip install --no-deps .
 cd tests
 python -m unittest test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http \
     test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field \
-    test_anchor_keytool test_check_tree_newline test_timestamp test_scitt_cose test_composite
+    test_anchor_keytool test_check_tree_newline test_timestamp test_scitt_cose test_composite \
+    test_command_line
 python test_verify_ledger.py
 cd .. && python check_tree.py   # the repository holds only the files listed in FILE_LIST.tsv
 python check_tree.py --update    # after changing or adding files: rewrites FILE_LIST.tsv, then runs the checks

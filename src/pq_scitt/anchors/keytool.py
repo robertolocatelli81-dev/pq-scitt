@@ -30,7 +30,6 @@ Needs `slh-dsa` (or liboqs-python) for gen and backfill, and for verify; without
 """
 from __future__ import annotations
 
-import argparse
 import contextlib
 import hashlib
 import json
@@ -42,6 +41,7 @@ from typing import Dict, List, Optional
 from pq_scitt import filepriv, strict_json
 from pq_scitt._nucleo import files as nfiles
 from pq_scitt.anchors import slh_dsa
+from pq_scitt.ledger.standalone import Parser   # the closed command line
 
 SEC_NAME = "omega_anchor_slhdsa.sec.json"
 PUB_NAME = "omega_anchor_slhdsa.pub.json"
@@ -388,20 +388,20 @@ def backfill(ledger: str, keydir: str) -> Dict:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="pq-scitt anchor", description="SLH-DSA anchor key and the anchors of a ledger")
+    ap = Parser(prog="pq-scitt anchor", description="SLH-DSA anchor key and the anchors of a ledger")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    g = sub.add_parser("gen", help="make and keep an anchor key pair")
+    g = sub.add_parser("gen", help="make and keep an anchor key pair")   # classe-ok: C159 a Parser: no prefix
     g.add_argument("--keydir", required=True)
     g.add_argument("--param", default=slh_dsa.DEFAULT_PARAM)
     g.add_argument("--backend", default=slh_dsa.DEFAULT_BACKEND, choices=("auto", "oqs", "slhdsa"))
     g.add_argument("--force", action="store_true")
-    v = sub.add_parser("verify", help="check every anchor of a rotated ledger")
+    v = sub.add_parser("verify", help="check every anchor of a rotated ledger")   # classe-ok: C159 a Parser: no prefix
     v.add_argument("ledger")
     who = v.add_mutually_exclusive_group(required=True)
     who.add_argument("--pub", help="the pinned public key, lowercase hex")
     who.add_argument("--keydir", help="pin the public key kept by `gen` in this folder")
     who.add_argument("--embedded-pub", action="store_true", help="the key each anchor carries (intact, not who signed)")
-    b = sub.add_parser("backfill", help="anchor the segments that have none (additive)")
+    b = sub.add_parser("backfill", help="anchor the segments that have none (additive)")   # classe-ok: C159 a Parser: no prefix
     b.add_argument("ledger")
     b.add_argument("--keydir", required=True)
     a = ap.parse_args(argv)
@@ -411,8 +411,6 @@ def main(argv=None) -> int:
         elif a.cmd == "verify":
             if a.pub is not None and not slh_dsa._is_hex(a.pub):
                 raise Refused("--pub must be lowercase hex")
-            if a.keydir is not None and not a.keydir:   # --keydir "$UNSET": never the embedded key in silence
-                raise Refused("--keydir is empty: name the folder of the pinned key (or say --embedded-pub)")
             r = verify(a.ledger, a.pub if a.pub is not None else (load_pub(a.keydir) if a.keydir is not None else None))
         else:
             r = backfill(a.ledger, a.keydir)

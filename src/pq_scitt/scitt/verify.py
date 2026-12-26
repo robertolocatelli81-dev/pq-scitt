@@ -49,6 +49,7 @@ except ImportError:
     from pq_scitt import composite, ed25519_keys, strict_json
     from pq_scitt.scitt import export as sx
     from pq_scitt.scitt import timestamp
+from pq_scitt.ledger.standalone import Parser   # the closed command line
 
 MOTIVI = cbor.MOTIVI + (
     "non_cose_sign1", "forma_cose", "alg_atteso_mancante", "alg_non_atteso", "kid_ignoto", "kid_altro_alg",
@@ -696,9 +697,8 @@ def descrivi_marca(m) -> str:
 def _main(argv=None) -> int:
     """pq-scitt verify CARTELLA --alg -19 --ts-pub HEX --politica-pub HEX
     The public keys of the TS and of the policy are given from OUTSIDE (they are not read from the manifest)."""
-    import argparse
-    p = argparse.ArgumentParser(prog="pq-scitt verify",
-                                description="Verify an omega-scitt/1 or /2 folder (export of pq-scitt export).")
+    p = Parser(prog="pq-scitt verify",
+               description="Verify an omega-scitt/1 or /2 folder (export of pq-scitt export).")
     p.add_argument("cartella")
     p.add_argument("--alg", type=int, required=True, choices=sx.ALG_AMMESSI)
     p.add_argument("--ts-pub", required=True)
@@ -706,7 +706,7 @@ def _main(argv=None) -> int:
     p.add_argument("--revocata", action="append", default=[], metavar="KID[@TIME]",
                    help="revoked kid given from outside (repeatable, amendment 9); @YYYY-MM-DDTHH:MM:SSZ: revoked from "
                         "then on, and only a time-stamp before it proves a signature is older")
-    p.add_argument("--tsa-ca", action=sx._UnaVolta, metavar="PEM",   # classe-ok: C19 leggi_radici reads it first (exit 2)
+    p.add_argument("--tsa-ca", metavar="PEM",   # classe-ok: C19 leggi_radici reads it first (exit 2)
                    help="trust anchors of the TSA: the export must carry a time-stamp token under them")
     p.add_argument("--registro", help="profile /2 riservato: the JSONL ledger, with --sali")
     p.add_argument("--sali", help="profile /2 riservato: the salts file of the export, with --registro")

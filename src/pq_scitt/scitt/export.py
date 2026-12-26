@@ -33,7 +33,6 @@ To VERIFY, `pq_scitt/ed25519_order.py` is also needed
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -57,6 +56,7 @@ except ImportError:  # source tree
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from pq_scitt.scitt import cbor as cbor
     from pq_scitt import composite, filepriv, strict_json
+from pq_scitt.ledger.standalone import Parser   # the closed command line
 
 PROFILO = "omega-scitt/1"
 PROFILO_2 = "omega-scitt/2"
@@ -895,28 +895,21 @@ def _main_estendi(p, a) -> int:
     return 0
 
 
-class _UnaVolta(argparse.Action):   # review A2: repeated --payload/--chiave-* = error (before, the last one won)
-    def __call__(self, parser, ns, valore, opzione=None):
-        if getattr(ns, self.dest) is not None:
-            parser.error("%s repeated" % opzione)
-        setattr(ns, self.dest, valore)
-
-
 def _main(argv=None) -> int:
     try:
         from pq_scitt import strict_json
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         from pq_scitt import strict_json
-    p = argparse.ArgumentParser(prog="pq-scitt export",
-                                description="Exports a hash-chained JSONL ledger as SCITT Transparent Statements. "
-                                "The ledger is only read. Keys: three URIs (file:/pkcs11:/awskms:/awskms-http:/"
-                                "vault:/nethsm:/awskms-mldsa65:) or --effimere (the private keys are not saved).")
+    p = Parser(prog="pq-scitt export",
+               description="Exports a hash-chained JSONL ledger as SCITT Transparent Statements. "
+               "The ledger is only read. Keys: three URIs (file:/pkcs11:/awskms:/awskms-http:/"
+               "vault:/nethsm:/awskms-mldsa65:) or --effimere (the private keys are not saved).")
     p.add_argument("registro")
     p.add_argument("uscita")
     p.add_argument("--nome", required=True)
     p.add_argument("--formato", choices=tuple(CTY_DI_FORMATO), default="ops")
-    p.add_argument("--payload", choices=MODI_PAYLOAD, required=True, action=_UnaVolta,
+    p.add_argument("--payload", choices=MODI_PAYLOAD, required=True,
                    help="chiaro = the whole line; riservato = only idx, prev_hash, self_hash")
     p.add_argument("--alg", type=int, choices=ALG_AMMESSI, default=ALG_ED25519,
                    help="-19 Ed25519 (default), -8 EdDSA, -49 ML-DSA-65, %d ML-DSA-65 + ECDSA P-384 composite "
@@ -924,23 +917,23 @@ def _main(argv=None) -> int:
                    % ALG_COMPOSITA)
     p.add_argument("--iss", default="pq-scitt.issuer.local")
     p.add_argument("--iss-ts", default="pq-scitt.ts.local")
-    p.add_argument("--chiave-issuer", action=_UnaVolta)
-    p.add_argument("--chiave-ts", action=_UnaVolta)
-    p.add_argument("--chiave-politica", action=_UnaVolta)
+    p.add_argument("--chiave-issuer")
+    p.add_argument("--chiave-ts")
+    p.add_argument("--chiave-politica")
     p.add_argument("--effimere", action="store_true", help="new keys at every export, never saved")
-    p.add_argument("--versione", type=int, choices=VERSIONI, action=_UnaVolta,
+    p.add_argument("--versione", type=int, choices=VERSIONI,
                    help="2 (default): iat, validity and revoked kids; riservato with a salt per line. 1: old format")
     for ruolo in RUOLI:
-        p.add_argument("--validita-" + ruolo, action=_UnaVolta, metavar="DAL/FINO",
+        p.add_argument("--validita-" + ruolo, metavar="DAL/FINO",
                        help="version 2: YYYY-MM-DDTHH:MM:SSZ/YYYY-MM-DDTHH:MM:SSZ, at most 366 days")
     p.add_argument("--revocata", action="append", default=[], metavar="KID", help="version 2: revoked kid (repeatable)")
-    p.add_argument("--sali", action=_UnaVolta,
+    p.add_argument("--sali",
                    help="version 2 riservato: NEW file (0600) for salts, outside the output")
-    p.add_argument("--estendi", action=_UnaVolta, metavar="CARTELLA",
+    p.add_argument("--estendi", metavar="CARTELLA",
                    help="extends the export in CARTELLA with the new lines and writes consistenza.json (amendment 11)")
-    p.add_argument("--sali-precedenti", action=_UnaVolta,
+    p.add_argument("--sali-precedenti",
                    help="with --estendi, /2 riservato: salts of the previous export")
-    p.add_argument("--tsa-ca", action=_UnaVolta, metavar="PEM",   # classe-ok: C19 leggi_radici reads it first (exit 2)
+    p.add_argument("--tsa-ca", metavar="PEM",   # classe-ok: C19 leggi_radici reads it first (exit 2)
                    help="with --estendi: trust anchors of the TSA, when the previous export carries a time-stamp token")
     a = p.parse_args(argv)
     if a.tsa_ca is not None and a.estendi is None:

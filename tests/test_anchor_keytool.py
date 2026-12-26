@@ -289,7 +289,7 @@ class TestReview20261206(_Base):
         self.assertEqual(run("backfill", ledger, "--keydir", other)[0], 0)
         rc, out, err = run("verify", ledger, "--keydir", "")
         self.assertEqual((rc, out), (2, ""), err)
-        self.assertIn("--keydir is empty", err)
+        self.assertIn("--keydir: needs a value", err)
         self.assertEqual(run("verify", ledger, "--pub", "")[0], 2)
         self.assertEqual(run("verify", ledger, "--embedded-pub")[0], 0)   # said, it is allowed
 
@@ -369,7 +369,8 @@ class TestReview20261206(_Base):
             with self.subTest(keydir=keydir):
                 rc, out, err = run("gen", "--keydir", keydir, "--param", PARAM, "--backend", "slhdsa")
                 self.assertEqual((rc, out), (2, ""), err)
-                self.assertIn("pq-scitt anchor: ", err)
+                self.assertIn("pq-scitt anchor", err)
+                self.assertNotIn("Traceback", err)
 
     @unittest.skipUnless(os.name == "nt", "a drive-relative name (C:x) is a path only on Windows; elsewhere it is a file name")
     def test_a_drive_relative_name_is_not_a_file_name_beside_the_ledger(self):

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (unreleased): the certification path of a time-stamp token, omega-nucleo-comune 0.9.0
+## 0.5.0 (2026-12-26): the certification path of a time-stamp token, closed command lines, omega-nucleo-comune 0.10.0
 
 Some tokens that 0.4.0 accepted are refused, and some that it refused are accepted. Rules: `docs/TIMESTAMP.md`, 6a and 6b.
 
@@ -8,7 +8,7 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   prime, a power or has a factor under 752 is refused (`marca_non_valida`, `rsa_key` in the detail), and so is a modulus
   over 8192 bits. Under a prime modulus anyone can compute the private key from the public one. 0.4.0 accepted a token
   under such an anchor; it had to be one the user gave as `--tsa-ca`, or a key certified below it. The check is
-  `path_key_problem` of omega-nucleo-comune 0.9.0 (NIST SP 800-89 §5.3.3, tests 3 to 5). One token has RSA keys tested
+  `path_key_problem` of omega-nucleo-comune 0.10.0 (NIST SP 800-89 §5.3.3, tests 3 to 5). One token has RSA keys tested
   up to a bound (two of 8192 bits, sixteen of 4096), then a key is not admitted: a key of 8192 bits takes about 1.4 s.
   Ed25519 and Ed448 keys, whose new reason in the core is `eddsa_point`, were already not admitted in these paths.
 - Security: `pq-scitt verify-ledger --checkpoint FILE --checkpoint-pubkey HEX` verified the checkpoint under any 32
@@ -16,8 +16,25 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   bytes and 32 zero bytes verifies every checkpoint: 0.4.0 answered PASS for a ledger cut to its first entry, with a
   checkpoint anyone can write. It had to be a key the user gave as trusted, or any key with `--checkpoint-tofu`, which
   binds no identity. The key and the R of the signature now pass `pq_scitt.ed25519_keys.signature_problem` first, as
-  in `pq-scitt verify` (`checkpoint_chiave_ed25519_rifiutata` in the reason). Tests: `TestSignedCheckpoint` in
-  `tests/test_verify_ledger_full.py` (2; with the `ledger/verify.py` of 0.4.0 neither passes).
+  in `pq-scitt verify` (`checkpoint_chiave_ed25519_rifiutata` in the reason). Tests:
+  `test_signature_verified_with_the_trusted_key` and `test_a_trusted_key_of_small_order_signs_nothing` of
+  `TestSignedCheckpoint` in `tests/test_verify_ledger_full.py` (with the `ledger/verify.py` of 0.4.0 neither passes).
+- Security: `pq-scitt verify-ledger --checkpoint` took a checkpoint without `count` or without `last_hash` (or with a
+  null `last_hash`; a null `count` was already refused) and compared only the other; without both, a valid signature
+  alone was PASS. Both are now required (`checkpoint_senza_ancora`), `last_hash` as 64 lowercase hex characters. Test:
+  `test_a_checkpoint_that_anchors_nothing` in `tests/test_verify_ledger_full.py`.
+- Security: `pq-scitt verify-ledger-standalone` read `--expect-ledger-id`, `--tip-not-before` and `--trusted-pubkey` only
+  beside a signed tip: without one, PASS, exit 0, for another ledger too. The id is now compared with the `self_hash` of
+  entry 0 in every case (`ledger_id_mismatch`; a value that is not 64 lowercase hex is exit 2, in the function a
+  `ValueError`), and the other two make a tip required (`tip_missing`), as in cryptovalid-opencore, from which this file
+  comes. Test: `test_what_is_asked_of_the_standalone_verifier` in `tests/test_command_line.py`.
+- Security: the command lines are closed. An option with a value given twice is a usage error, exit 2 (0.4.0 kept the last:
+  `--expect-tip A --expect-tip B` checked B alone; twelve options of `export` (not `--nome`, `--formato`, `--alg`,
+  `--iss` and `--iss-ts`), `--tsa-ca` of `verify` and the three of the HMAC key already refused it); so are an empty
+  value (`--opt ""`, `--opt=--`; `verify-ledger --out ""` wrote no receipt and exited 0) and a prefix of an option
+  (`--ts-p` for `--ts-pub`). `verify-ledger --expect-count` is 1 or more, in ASCII digits: 0 and negative numbers held
+  for every ledger. `export --revocata` and `verify --revocata` are still repeatable. Tests:
+  `tests/test_command_line.py`, which tries every option that takes a value, of every command.
 - Security: on macOS an entry of a file's access list is evaluated before its mode, and a folder's entry marked
   `file_inherit` is copied to the files made in it. 0.4.0 read the mode only: a key file with such an entry was taken as
   private. A key file, a salts file or an anchor secret with any entry is now refused (`chmod -N` removes them), a
@@ -56,8 +73,14 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   answer from 0.4.0 and 0.5.0.
 - Tests: `TestPath` in `tests/test_timestamp.py` (13; with the code of 0.4.0, 10 fail), among them 600 random graphs of
   certificates against an oracle that tries every path; `tests/test_limbo.py` (fails with the code of 0.4.0).
-- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.9.0 (commit ff5f0e4), copied by its `nucleo_sync.py`; new
-  file `ed448_order.py`.
+- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.10.0 (commit 4794457), copied by its `nucleo_sync.py`; new
+  file `ed448_order.py`. The weekly check of the sources uses its `fonti.py`, taken at that commit; `SOURCES.json` pins 3a7df4c, the last commit
+  that changed that file (what the check compares). The time of
+  a token is still read by this package's own reader (exact fractions, a bound of 2^31 on the seconds of accuracy).
+- Sources: `SOURCES.json` now names four IETF documents with the revision read on 2026-12-26, so that the weekly check
+  says when one moves: `draft-ietf-jose-pq-composite-sigs` (07, the one `docs/COMPOSITE.md` follows),
+  `draft-ietf-scitt-scrapi` (11, published as RFC 10103 on 2026-12-23), `draft-ietf-scitt-receipts-ccf-profile` (08) and
+  `draft-ietf-cose-sphincs-plus` (13). None of the last three is implemented here, and none changes this release.
 - CI: the liboqs backend of the SLH-DSA anchors runs for real (jobs `liboqs` and `liboqs-macos`: liboqs 0.17.0 built
   from source, sha256 checked, liboqs-python 0.17.0 by hash): 12 parameter sets signed by liboqs and verified by both
   backends, the 6 fast sets also signed by `slh-dsa`, the two ACVP vectors, the anchor command line. Until now that test was skipped.

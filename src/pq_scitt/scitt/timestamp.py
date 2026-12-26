@@ -7,7 +7,6 @@ On bytes input the functions raise only MarcaError.
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import math
 import os
@@ -27,6 +26,7 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import ExtensionOID, NameOID
 
 from pq_scitt._nucleo import longterm, openssl as nucleo_openssl, registry as nucleo_registry
+from pq_scitt.ledger.standalone import Parser   # the closed command line
 from pq_scitt.scitt import cbor
 
 MAX_TOKEN = 1 << 20
@@ -320,7 +320,7 @@ def _problema_chiave(c: x509.Certificate, giorno: str, lavoro: List[int]) -> Opt
     """Rule 6 for the key of every certificate of the path, the signer's and the anchor's included (0.4.0; until then
     only the TSA's own key, in _firma_tsa, was held to it), judged on the day `giorno`: RSA of 2048 bits or more, or
     ECDSA on a curve of CURVE (what _firma_tsa and _nome_firma read), AND admitted on that day by path_key_problem of
-    omega-nucleo-comune 0.9.0 (RSA of 3000 bits or more, of 1900 to 2999 bits before 2029-01-01, exponent odd with
+    omega-nucleo-comune 0.10.0 (RSA of 3000 bits or more, of 1900 to 2999 bits before 2029-01-01, exponent odd with
     2^16 < e < 2^256; and on every day an RSA key that passes NIST SP 800-89 5.3.3 tests 3 to 5). `lavoro`: what is
     left of LAVORO_RSA."""
     try:
@@ -807,8 +807,8 @@ def allega(cartella: str, token: bytes, uscita: str, **verifica) -> Marca:
 
 def _main(argv=None) -> int:
     from pq_scitt.scitt import export as sx, verify as sv
-    p = argparse.ArgumentParser(prog="pq-scitt timestamp", description="RFC 3161 time-stamp of an export (RFC 9921, "
-                                "CTT). No TSA is contacted: you send the request and bring the reply.")
+    p = Parser(prog="pq-scitt timestamp", description="RFC 3161 time-stamp of an export (RFC 9921, "
+               "CTT). No TSA is contacted: you send the request and bring the reply.")
     s = p.add_subparsers(dest="comando", required=True)
     q = s.add_parser("request", help="write the request for the TSA (application/timestamp-query)")
     q.add_argument("cartella")

@@ -496,7 +496,7 @@ def _giorno(y, m, d, secondi=0):
 
 
 ULTIMO_2048 = _giorno(2028, 12, 31, GIORNO - 1)     # the last second on which RSA of 2048 bits is admitted
-PRIMO_SENZA = _giorno(2029, 1, 1)                    # registry.KEY_SIZES of omega-nucleo-comune 0.9.0
+PRIMO_SENZA = _giorno(2029, 1, 1)                    # registry.KEY_SIZES of omega-nucleo-comune 0.10.0
 
 
 class TestKeyDays(Base):
@@ -839,7 +839,7 @@ class TestPath(Base):
             yield posto, self.esito(T.certificato("tsa", inter, chiave=chiave if posto == "signer" else None), [inter], ca)
 
     def test_rsa_keys_anyone_signs_under(self):
-        """omega-nucleo-comune 0.9.0, reason rsa_key: the private exponent of these keys is computed here from the
+        """omega-nucleo-comune 0.10.0, reason rsa_key: the private exponent of these keys is computed here from the
         public key alone, and the signatures they make verify"""
         p = 2 ** 1279 - 1                                                                    # a Mersenne prime too
         for nome, n, ordine in (("a prime", self.M, self.M - 1), ("a small factor", 3 * self.M, 2 * (self.M - 1)),
@@ -1112,7 +1112,7 @@ class TestCli(Base):
                                       (["--revocata", kid + "@x"], 2, "revocate_fuori_forma"),
                                       (["--revocata", kid + "@" + "".join(chr(0x660 + int(c)) for c in _iso(IAT + 6)[:4])
                                         + _iso(IAT + 6)[4:]], 2, "revocate_fuori_forma"),   # a year in other digits
-                                      (["--tsa-ca", ca], 2, "repeated")):
+                                      (["--tsa-ca", ca], 2, "given twice")):
             with self.subTest(extra=extra[-1][32:]):
                 rc, out = self.lancia("verify", self.p("m"), *pub, "--tsa-ca", ca, *extra)
                 self.assertEqual(rc, atteso, out)

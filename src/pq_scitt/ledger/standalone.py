@@ -479,10 +479,45 @@ def append_line(path: str, line: bytes, *, mode: int = 0o666, opened=None, sync:
             os.close(fd)
 
 
+def _needs_a_value(action, value):
+    """`--opt ""` (an unset variable in a script) and `--opt=--` (argparse gives [] for it before Python 3.12)"""
+    if value in ([], "--") or isinstance(value, str) and not value.strip():
+        raise argparse.ArgumentError(None, f"argument {'/'.join(action.option_strings)}: needs a value")
+
+
+class _Once(argparse._StoreAction):
+    """An option with a value is given once: of two, argparse keeps the last and says nothing of the first."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if option_string is not None:
+            _needs_a_value(self, values)
+            if self.dest in parser._given:
+                raise argparse.ArgumentError(None, f"argument {option_string}: given twice")
+            parser._given.add(self.dest)
+        super().__call__(parser, namespace, values, option_string)
+
+
+class _Append(argparse._AppendAction):
+    def __call__(self, parser, namespace, values, option_string=None):
+        _needs_a_value(self, values)
+        super().__call__(parser, namespace, values, option_string)
+
+
 class Parser(argparse.ArgumentParser):
     """argparse with its output through the writers above: usage and error lines (exit 2) go to stderr with a write that
     never raises (argparse's own exited 120 with stderr full, and with stderr closed it printed the usage to STDOUT);
-    `--help` prints through write_all, and a help that is not written whole is exit 74."""
+    `--help` prints through write_all, and a help that is not written whole is exit 74. 0.5.0: an option has no short
+    form but its own, a value that is not empty, and is given once unless it is made to be repeated: exit 2."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, allow_abbrev=False, **kwargs)   # of the subcommands too: they are of this class
+        for action in (None, "store"):
+            self.register("action", action, _Once)
+        self.register("action", "append", _Append)
+
+    def parse_known_args(self, args=None, namespace=None):
+        self._given = set()
+        return super().parse_known_args(args, namespace)
 
     def print_help(self, file=None):
         if file is not None:
@@ -702,7 +737,12 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
     `tip`: path of a signed chain tip (cryptovalid_tip.py); None = use `<path>.tip.json` when it exists. With a
     tip the tail limit moves: truncation, suffix rewrite and unsealed appends become named FAILs (the chain
     alone cannot see them). `require_tip`: a missing tip is a FAIL. `trusted_pubkey_hex`: the log key the
-    relying party trusts (without it the tip's own key is used and the receipt says so: NOT trusted)."""
+    relying party trusts; without it a tip is not checked. It, `trusted_pq_pubkey_b64` and `tip_not_before` ask for a tip:
+    without one, FAIL. `expect_ledger_id`: the self_hash of entry 0, compared with or without a tip; a value of another
+    form can match no ledger: ValueError (0.5.0, as SPEC §17 and §22: before, without a tip none of the three was read)."""
+    if expect_ledger_id is not None and not (isinstance(expect_ledger_id, str)
+                                             and re.fullmatch("[0-9a-f]{64}", expect_ledger_id)):
+        raise ValueError("expect_ledger_id: 64 lowercase hex characters, the self_hash of entry 0")
     started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     errors: List[Dict] = []
 
@@ -857,9 +897,16 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
         chain_integrity = False
         errors.append({"line": 0, "error": "empty_ledger: zero entries, nothing to verify"})
 
+    if expect_ledger_id is not None and not (entries and entries[0].get("self_hash") == expect_ledger_id):
+        chain_integrity = False
+        errors.insert(0, {"line": 0, "error": "ledger_id_mismatch: the self_hash of entry 0 is not the ledger id you expect "
+                                              "(--expect-ledger-id)"})   # first: parse_errors keeps 10
+
     # Signed chain tip (15/09/2026): the only way a SNAPSHOT verifier can see tail truncation / suffix rewrite.
     tip_check: Optional[Dict] = None
     tip_file = tip if tip is not None else (path + ".tip.json" if os.path.exists(path + ".tip.json") else None)
+    if tip_not_before is not None or trusted_pubkey_hex is not None:
+        require_tip = True
     if trusted_pq_pubkey_b64:
         # a trusted post-quantum key is a REQUIREMENT: it implies a required tip, and it is meaningless without the
         # trusted log key (review 15/09: PQ key alone → tip never checked → PASS, a fail-open)
@@ -965,7 +1012,7 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
 
 @receipt_cli
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = Parser(allow_abbrev=False,
+    parser = Parser(
         prog="pq-scitt verify-ledger-standalone",
         description="Independent verification of a hash-chained .jsonl ledger (Python standard library only).",
     )
@@ -978,17 +1025,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument("--out", default=None, help="Also write the JSON receipt to a file")
     parser.add_argument("--tip", default=None, help="signed chain tip to check (default: <ledger>.tip.json if present)")
-    parser.add_argument("--trusted-pubkey", default=None, help="log key (hex) the tip must be signed with")
+    parser.add_argument("--trusted-pubkey", default=None, help="log key (hex) the tip must be signed with; a tip is then required")
     parser.add_argument("--trusted-pq-pubkey", default=None,
                         help="ML-DSA-65 log key (base64) a hybrid tip must ALSO be signed with (FAIL if missing/invalid)")
     parser.add_argument("--require-tip", action="store_true", help="FAIL when no signed tip is available")
-    parser.add_argument("--tip-not-before", default=None, help="refuse a tip dated before this ISO-8601 instant (rollback)")
-    parser.add_argument("--expect-ledger-id", default=None, help="the chain identity (self_hash of entry 0) you expect: refuses another ledger's pair")
+    parser.add_argument("--tip-not-before", default=None, help="refuse a tip dated before this ISO-8601 instant (rollback); a tip is then required")
+    parser.add_argument("--expect-ledger-id", default=None, help="the chain identity you expect: the self_hash of entry 0, 64 lowercase hex characters")
     args = parser.parse_args(argv)
     for flag in ("algo", "pubkey", "tip", "trusted_pubkey", "trusted_pq_pubkey", "tip_not_before", "expect_ledger_id"):
         v = getattr(args, flag, None)
-        if v is not None and (v == "" or v.startswith("-")):   # "" or a flag as a value would silently mean "not given" (21/09/2026: one grammar in the four)
+        if v is not None and v.startswith("-"):   # a flag as a value (21/09/2026: one grammar in the four)
             parser.error(f"--{flag.replace('_', '-')} needs a value (got {v!r})")
+    if args.expect_ledger_id is not None and not re.fullmatch("[0-9a-f]{64}", args.expect_ledger_id):
+        parser.error("--expect-ledger-id needs 64 lowercase hex characters, the self_hash of entry 0")
 
     try:
         receipt = verify_ledger(args.ledger_path, algo=args.algo, tip=args.tip,

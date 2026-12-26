@@ -505,6 +505,18 @@ class TestSignedCheckpoint(_TmpMixin):
         v, m = self.esito(corpo, self.pub, registro=corto, checkpoint_allow_untrusted=True)   # positive: TOFU, a real key
         self.assertTrue(isinstance(m["sig_verified"], str) and m["sig_verified"].startswith("non verificato"))
 
+    def test_a_checkpoint_that_anchors_nothing(self):
+        """before 0.5.0 a part that was absent or null was not compared: signed by the trusted key, PASS"""
+        intero = {"count": 3, "last_hash": self.chain[-1]["self_hash"], "ts": 1}
+        for corpo in ({"ts": 1}, {"count": 3}, {"last_hash": intero["last_hash"]}, dict(intero, count=None),
+                      dict(intero, last_hash=None), dict(intero, last_hash=""), dict(intero, last_hash=7),
+                      dict(intero, last_hash=intero["last_hash"] + "0"), dict(intero, last_hash=intero["last_hash"].upper())):
+            with self.subTest(corpo):
+                v, m = self.esito(corpo, self.pub, registro=self.chain[:3])
+                self.assertEqual((v, m["sig_verified"]), ("FAIL", False))
+                self.assertRegex(m["reason"], "checkpoint_senza_ancora|checkpoint_count_non_intero")
+        self.assertEqual(self.esito(intero, self.pub)[0], "PASS")                  # control
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
