@@ -499,6 +499,33 @@ class TestCartellaERegistriVeri(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
+    def test_a_manifest_that_differs(self):
+        """manifest.json is not signed: each member changed, one more, one less, one byte more, empty, a folder."""
+        b = Banco(n=3)
+        arg = dict(alg_statement=-19, alg_receipt=-19, chiave_ts=(-19, b.T.pub), chiave_politica=(-19, b.P.pub))
+        with tempfile.TemporaryDirectory() as d:
+            sx.scrivi_cartella(b.es, d)
+            nome = os.path.join(d, "manifest.json")
+            with open(nome, "rb") as f:
+                vero = f.read()
+            m = json_manifest(d)
+            falsi = [b"", vero + b" ", vero.replace(b":", b": ", 1), sx.json_canonico(dict(m, extra=1)) + b"\n"]
+            for k in m:
+                falsi.append(sx.json_canonico({x: y for x, y in m.items() if x != k}) + b"\n")
+                falsi.append(sx.json_canonico(dict(m, **{k: 0})) + b"\n")
+            for dati in falsi:
+                with open(nome, "wb") as f:
+                    f.write(dati)
+                with self.subTest(manifest=dati[:60]):
+                    self.assertEqual(sv.verifica_cartella(d, **arg).motivo, "manifest_diverso")
+            with open(nome, "wb") as f:
+                f.write(vero)
+            self.assertTrue(sv.verifica_cartella(d, **arg).ok)
+            os.remove(nome)
+            self.assertTrue(sv.verifica_cartella(d, **arg).ok)
+            os.mkdir(nome)
+            self.assertEqual(sv.verifica_cartella(d, **arg).motivo, "manifest_diverso")
+
     def test_eventi_chain(self):
         ev = _eventi_chain("t7")
         b = Banco(righe=ev, formato="chain")

@@ -420,7 +420,8 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
                       radici_tsa=None, adesso=None) -> Esito:
     """A whole export: leaf 0 = policy signed by the trusted policy key; the anchors of the policy become the
     Issuer keys; all leaves 0..n-1 present once, same root and same tree_size (a single tree).
-    The TS and policy keys come from OUTSIDE (fixed by the verifier), not from the manifest.
+    The TS and policy keys come from OUTSIDE (fixed by the verifier), not from the manifest; a manifest.json in the
+    folder must be, byte for byte, the one these signatures give.
     revocate_esterne: revoked hex kids given from outside (revocation channel, amendment 9c/9e), or a map kid → second
     from which it is revoked (None = always). righe + sali: /2 riservato export, verification of the commitments and of
     the chain (amendment 10d). radici_tsa: the trust anchors of a TSA; leaf 0 must be stamped (docs/TIMESTAMP.md), the keys
@@ -561,6 +562,13 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
                 timestamp.verifica_token(token, e0.campi["ts_firma"], radici_tsa, adesso)
         except timestamp.MarcaError as e:
             return Esito(False, e.motivo, e.dettaglio)
+    if os.path.lexists(os.path.join(cartella, "manifest.json")):      # unsigned and never trusted: it must not differ
+        dati = _leggi_file(cartella, "manifest.json")
+        atteso = {"profilo": p["profilo"], "sub": e0.campi["sub"], "tree_size": n, "radice_sha256": radice.hex(),
+                  "politica": p, "chiavi_pubbliche_da_confrontare_fuori_banda":
+                  {"ts": [chiave_ts[0], chiave_ts[1].hex()], "politica": [chiave_politica[0], chiave_politica[1].hex()]}}
+        if isinstance(dati, Esito) or dati != sx.json_canonico(atteso) + b"\n":
+            return Esito(False, "manifest_diverso", "manifest.json differs from what the signatures cover")
     return Esito(True, campi={"tree_size": n, "radice": radice.hex(), "sub": e0.campi["sub"], "profilo": p["profilo"],
                               "marca": marca, "rinnovo": rinnovo})
 
