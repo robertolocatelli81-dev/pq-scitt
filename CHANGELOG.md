@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (2026-12-26): the certification path of a time-stamp token, closed command lines, omega-nucleo-comune 0.10.0
+## 0.5.0 (2026-12-27): the certification path of a time-stamp token, closed command lines, omega-nucleo-comune 0.10.0
 
 Some tokens that 0.4.0 accepted are refused, and some that it refused are accepted. Rules: `docs/TIMESTAMP.md`, 6a and 6b.
 
