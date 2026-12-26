@@ -526,6 +526,36 @@ class TestCartellaERegistriVeri(unittest.TestCase):
             os.mkdir(nome)
             self.assertEqual(sv.verifica_cartella(d, **arg).motivo, "manifest_diverso")
 
+    def test_a_manifest_rewritten_or_not_a_file(self):
+        """Other line ends, a byte order mark, a link to nothing, a pipe: refused; a link to the true bytes is read."""
+        b = Banco(n=3)
+        arg = dict(alg_statement=-19, alg_receipt=-19, chiave_ts=(-19, b.T.pub), chiave_politica=(-19, b.P.pub))
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as altrove:
+            sx.scrivi_cartella(b.es, d)
+            nome = os.path.join(d, "manifest.json")
+            with open(nome, "rb") as f:
+                vero = f.read()
+            for dati in (vero.replace(b"\n", b"\r\n"), b"\xef\xbb\xbf" + vero, vero[:-1]):
+                with open(nome, "wb") as f:
+                    f.write(dati)
+                with self.subTest(manifest=dati[-8:]):
+                    self.assertEqual(sv.verifica_cartella(d, **arg).motivo, "manifest_diverso")
+            os.remove(nome)
+            try:
+                os.symlink(os.path.join(altrove, "absent"), nome)
+            except (OSError, NotImplementedError):          # Windows without the right to make links
+                self.skipTest("no symbolic links here")
+            self.assertEqual(sv.verifica_cartella(d, **arg).motivo, "manifest_diverso")      # lexists, not exists
+            os.remove(nome)
+            with open(os.path.join(altrove, "m"), "wb") as f:
+                f.write(vero)
+            os.symlink(os.path.join(altrove, "m"), nome)
+            self.assertTrue(sv.verifica_cartella(d, **arg).ok)
+            os.remove(nome)
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(nome)
+                self.assertEqual(sv.verifica_cartella(d, **arg).motivo, "manifest_diverso")   # and it does not wait
+
     def test_eventi_chain(self):
         ev = _eventi_chain("t7")
         b = Banco(righe=ev, formato="chain")

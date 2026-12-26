@@ -37,8 +37,9 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   `tests/test_command_line.py`, which tries every option that takes a value, of every command.
 - Fixed: `pq-scitt verify` never read `manifest.json`, so an export whose manifest had another root, size or key was `OK`
   with the true root printed. The file is not signed and is still not trusted; when it is in the folder it must be, byte
-  for byte, the one the signatures give (`manifest_diverso`). A folder without it verifies as before. Test:
-  `test_a_manifest_that_differs` in `tests/test_scitt.py`.
+  for byte, the one the signatures give (`manifest_diverso`): a manifest saved again with other line ends, a byte order
+  mark or another layout is refused too. A folder without it verifies as before. Tests: `test_a_manifest_that_differs`
+  and `test_a_manifest_rewritten_or_not_a_file` in `tests/test_scitt.py`.
 - Security: on macOS an entry of a file's access list is evaluated before its mode, and a folder's entry marked
   `file_inherit` is copied to the files made in it. 0.4.0 read the mode only: a key file with such an entry was taken as
   private. A key file, a salts file or an anchor secret with any entry is now refused (`chmod -N` removes them), a
