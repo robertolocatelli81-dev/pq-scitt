@@ -243,7 +243,7 @@ class TestStatement(unittest.TestCase):
         for prot, nonprot, atteso in (
                 ({**base, 2: [15]}, None, "PASS"), ({**base, 2: [77], 77: 1}, None, "crit_non_capito"),
                 ({**base, 2: ["x"], "x": 1}, None, "crit_non_capito"), ({**base, 2: [15, 77]}, None, "crit_non_capito"),
-                ({**base, 2: [16]}, None, "crit_non_capito"),
+                ({**base, 2: [258]}, None, "crit_non_capito"),   # a label this verifier applies, and not there
                 ({**base, 2: []}, None, "crit_non_capito"), ({**base, 2: 15}, None, "crit_non_capito"),
                 ({**base, 2: [[1]]}, None, "crit_non_capito"), (base, {2: [15]}, "crit_non_capito"),
                 ({**base, 77: 1, "x": 2}, {78: 1}, "PASS"), ({**base, 77: 1}, {77: 1}, "etichetta_ripetuta"),
