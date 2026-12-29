@@ -4,6 +4,7 @@ import base64
 import calendar
 import contextlib
 import hashlib
+import itertools
 import io
 import json
 import math
@@ -283,6 +284,10 @@ class TestToken(Base):
         gemello = T.certificato("test intermediate", self.ca, ca=True, chiave=self.inter[0])[1]   # same name and key
         lungo, ok, no = [inter2[1], inter1[1]], tm.Marca, "marca_non_valida"
 
+        def nomi(c, *nomi):
+            return T.seq(T.tlv(4, hashlib.sha256(T.der(c)).digest()), T.seq(T.seq(*(T.tlv(0xA4, n) for n in nomi)),
+                                                                            T.intero(c.serial_number)))
+
         def tok(*attributi, tsa=self.tsa, certi=(i,), **kw):
             return T.token(self.tst(), tsa, list(certi), ess=None, extra=list(attributi), **kw)
         casi = {
@@ -313,14 +318,65 @@ class TestToken(Base):
             "the second issuer alone of two": (tok(attr(cid(tsa2[1]), cid(inter1[1])), tsa=tsa2, certi=lungo), no),
             "an id that is not a sequence": (tok(attr(cid(t), T.intero(5))), "marca_fuori_forma"),
             "a matching id with a member more": (tok(attr(cid(t), T.seq(T.tlv(4, hashlib.sha256(T.der(i)).digest()), T.seq(
-                T.seq(T.tlv(0xA4, i.issuer.public_bytes())), T.intero(i.serial_number)), T.intero(5)))), "marca_fuori_forma"),
+                T.seq(T.tlv(0xA4, i.issuer.public_bytes())), T.intero(i.serial_number)), T.intero(5)))), no),
+            "the issuer under two names": (tok(attr(cid(t), nomi(i, estraneo.issuer.public_bytes(), i.issuer.public_bytes()))),
+                                           "marca_fuori_forma"),
+            "the signer under two names": (tok(attr(nomi(t, t.issuer.public_bytes(), t.issuer.public_bytes()))), "marca_fuori_forma"),
+            "the issuer's name in capitals (RFC 5280 §7.1)": (
+                tok(attr(cid(t), nomi(i, i.issuer.public_bytes().replace(b"test root", b"TEST ROOT")))), ok),
         }
         for nome_, (token_, atteso) in casi.items():
             with self.subTest(nome_):
                 e = self.esito(token_, radici2 if "of two" in nome_ or "two issuers" in nome_ else None)
                 self.assertEqual(e if isinstance(atteso, str) else type(e), atteso)
-        # the twin named and the twin in the token: the path through it holds, the one through the issuer does not
-        self.assertIsInstance(self.esito(tok(attr(cid(t), cid(gemello)), certi=(gemello,))), ok)
+        # two certificates of one issuer, a root certified by another, an intermediate that is an anchor too: the path is
+        # looked for among the named ones, so the order of the certificates and of the anchors does not count
+        croce = T.certificato("test root", ca2, ca=True, chiave=self.ca[0])[1]
+        r2 = ca2[1]
+        for nominati, certi, ancore, atteso in (
+                ((gemello,), (gemello,), (r,), ok), ((gemello,), (i, gemello), (r,), ok), ((i,), (i, gemello), (r,), ok),
+                ((i, gemello), (i, gemello), (r,), no), ((gemello, estraneo), (i, gemello, estraneo), (r,), no),
+                ((i, croce), (i, croce), (r2,), ok), ((i, croce), (i, croce), (r, r2), ok), ((i, croce), (i, croce), (r,), no),
+                ((i,), (i, croce), (r, r2), ok), ((i,), (i, croce), (r2,), no), ((i, r), (i, croce), (r, r2), ok),
+                ((croce,), (i, croce), (r, r2), no), ((i,), (i,), (i, r), ok), ((i, r), (i,), (i, r), ok),
+                ((r,), (i,), (i, r), no), ((i, estraneo), (i, croce, estraneo), (r, r2), no)):
+            for c in itertools.permutations(certi):
+                for a in itertools.permutations(ancore):
+                    with self.subTest(len(certi), nominati=[x.serial_number for x in nominati]):
+                        e = self.esito(tok(attr(*map(cid, (t,) + nominati)), certi=c), tm.carica_radici(T.pem(*a)))
+                        self.assertEqual(e if isinstance(atteso, str) else type(e), atteso)
+
+    def test_the_path_that_answers_is_the_one_named(self):
+        """The keys and the algorithms given back are of the path the token names, not of its twin."""
+        i, t = self.inter[1], self.tsa[1]
+        gemello = T.certificato("test intermediate", self.ca, ca=True, chiave=self.inter[0])[1]
+        for nominato in (i, gemello):
+            for certi in ([i, gemello], [gemello, i]):
+                tok = T.token(self.tst(), self.tsa, certi, ess=None, extra=[ess_attributo(ess_id(t), ess_id(nominato))])
+                usati = tm._verifica(tok, lambda h: tm.impronta(self.FIRMA, h), [self.ca[1]], None)[2]
+                self.assertEqual([c.serial_number for c in usati],
+                                 [c.serial_number for c in (t, self.ca[1], nominato)])
+        # an intermediate that is an anchor too and is not in the token: the longer path, the one all named
+        tok = T.token(self.tst(), self.tsa, [], ess=None, extra=[ess_attributo(*map(ess_id, (t, i, self.ca[1])))])
+        for ancore in itertools.permutations((i, self.ca[1])):
+            usati = tm._verifica(tok, lambda h: tm.impronta(self.FIRMA, h), list(ancore), None)[2]
+            self.assertEqual([c.serial_number for c in usati], [c.serial_number for c in (t, self.ca[1], i)])
+
+    def test_the_names_do_not_spend_the_keys_twice(self):
+        """LAVORO_RSA is one for all the paths tried for one token: each key is tested once, whatever the token names."""
+        ca = T.certificato("rsa root", ca=True, chiave=rsa.generate_private_key(65537, 2048))
+        inter = T.certificato("rsa inter", ca, ca=True, chiave=rsa.generate_private_key(65537, 2048))
+        tsa = T.certificato("rsa tsa", inter, chiave=rsa.generate_private_key(65537, 2048))
+        nomi = [ess_attributo(*map(ess_id, (tsa[1], inter[1], ca[1])))]
+        tok = T.token(self.tst(), tsa, [inter[1]], h="sha256", ess=None, extra=nomi)
+        for lavoro, atteso in ((24, tm.Marca), (23, str)):        # three keys of 2048 bits, 8 each
+            with self.subTest(lavoro), mock.patch.object(tm, "LAVORO_RSA", lavoro):
+                for ancore in ((ca[1],), (inter[1], ca[1])):
+                    self.assertIsInstance(self.esito(tok, tm.carica_radici(T.pem(*ancore))), atteso)
+        vera = tm.nucleo_openssl.path_key_problem
+        with mock.patch.object(tm.nucleo_openssl, "path_key_problem", side_effect=vera) as f:
+            self.assertIsInstance(self.esito(tok, tm.carica_radici(T.pem(ca[1]))), tm.Marca)
+        self.assertEqual(f.call_count, 3)
 
     def test_good_tokens(self):
         i = [self.inter[1]]
@@ -338,6 +394,8 @@ class TestToken(Base):
         }.items():
             with self.subTest(etichetta):
                 self.assertIsInstance(self.esito(tok), tm.Marca)
+        qc = T.tlv(0xA1, T.seq(T.oid("1.3.6.1.5.5.7.1.3"), T.tlv(1, b"\xff"), T.tlv(4, b"")))   # ETSI EN 319 422 §9.1
+        self.assertIsInstance(self.esito(T.token(self.tst(coda=qc), self.tsa, i)), tm.Marca)
         self.assertEqual(self.esito(T.token(self.tst(tempo=b"20260921000000.25Z"), self.tsa, i)).entro % 60, 1)
 
     def test_refused_tokens(self):
@@ -422,11 +480,11 @@ class TestToken(Base):
         for nome_, ess, atteso in (
                 ("ESS empty", b"", "marca_fuori_forma"),
                 ("ESS hash SHA-1", T.seq(T.alg(T.SHA["sha1"]), h1), "marca_non_valida"),
-                ("ESS hash alone", T.seq(T.alg(T.SHA["sha256"])), "marca_non_valida"),
+                ("ESS hash alone", T.seq(T.alg(T.SHA["sha256"])), "marca_fuori_forma"),
                 ("ESS another serial", T.seq(h2, T.seq(emittente, T.intero(5))), "marca_non_valida"),
                 ("ESS another issuer", T.seq(h2, T.seq(T.seq(T.tlv(0xA4, self.ca[1].subject.public_bytes())), serie)),
                  "marca_non_valida"),
-                ("ESS a member more", T.seq(h2, T.seq(emittente, serie), T.intero(5)), "marca_fuori_forma")):
+                ("ESS a member more", T.seq(h2, T.seq(emittente, serie), T.intero(5)), "marca_non_valida")):
             casi[nome_] = (T.token(self.tst(), self.tsa, i, ess=ess), atteso)
         self.assertIsInstance(self.esito(T.token(self.tst(), self.tsa, i, ess=T.seq(
             T.alg(T.SHA["sha256"]), h2, T.seq(emittente, serie)))), tm.Marca)

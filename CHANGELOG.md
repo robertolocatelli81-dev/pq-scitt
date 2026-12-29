@@ -14,8 +14,18 @@ values of `--alg` and the time-stamp tokens of the first entry below. The compos
   accepts such a list: 3 of the 22 tokens made for the comparison; a test keeps the difference. Only the
   TSA can make such a token, because the attribute is signed: nobody else can turn a token that holds into one of
   these, or the reverse. 301 tokens of Sectigo and ACCV that name their path verify as before (`docs/TIMESTAMP.md`).
-  Tests: `test_certificates_named_after_the_signer_limit_the_path` (27 forms) and seven more forms judged by `openssl ts`
-  in `TestOpenssl`.
+  The path is looked for among the named certificates, by the code of omega-nucleo-comune (`token_problem`): the order of
+  the certificates in the token and of the anchors does not count.
+  Tests: `test_certificates_named_after_the_signer_limit_the_path`, `test_the_path_that_answers_is_the_one_named` and
+  the forms judged by `openssl ts` in `TestOpenssl`.
+- The issuerSerial of a certificate id holds one directoryName and nothing else: «the issuer MUST contain only the issuer
+  name from the certificate encoded in the directoryName choice of GeneralNames» (RFC 5035 §4). 0.3.0, 0.4.0 and 0.5.0
+  accepted a token whose signer's id held other names, also false ones, beside the right one; now it is refused,
+  `marca_fuori_forma`. A name that differs only in case or white space is the same name (RFC 5280 §7.1); 0.5.0
+  refused it.
+- A time-stamp token whose qcStatements extension is critical (ETSI EN 319 422) is accepted; 0.5.0 refused every critical
+  extension of the token.
+- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.11.0 (commit 75eebba), copied by its `nucleo_sync.py`.
 
 - New command `pq-scitt verify-statement`: verifies a Transparent Statement made by another implementation, offline, with
   keys you give. Receipts of RFC 9942 (RFC9162_SHA256) and of the CCF ledger (draft-ietf-scitt-receipts-ccf-profile-08);

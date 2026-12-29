@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import ExtensionOID, NameOID
 
-from pq_scitt._nucleo import longterm, openssl as nucleo_openssl, registry as nucleo_registry
+from pq_scitt._nucleo import longterm, openssl as nucleo_openssl, registry as nucleo_registry, rfc3161
 from pq_scitt.ledger.standalone import Parser   # the closed command line
 from pq_scitt.scitt import cbor
 
@@ -43,7 +43,6 @@ FIRMA_EC = {"1.2.840.10045.4.3.2": "sha256", "1.2.840.10045.4.3.3": "sha384", "1
 CURVE = ("secp256r1", "secp384r1", "secp521r1")
 OID_SIGNED_DATA, OID_TSTINFO = "1.2.840.113549.1.7.2", "1.2.840.113549.1.9.16.1.4"
 OID_CONTENT_TYPE, OID_MESSAGE_DIGEST = "1.2.840.113549.1.9.3", "1.2.840.113549.1.9.4"
-OID_ESS_1, OID_ESS_2 = "1.2.840.113549.1.9.16.2.12", "1.2.840.113549.1.9.16.2.47"
 OID_EKU_TEMPO, OID_EKU_OGNI = "1.3.6.1.5.5.7.3.8", "2.5.29.37.0"
 CRITICHE_AMMESSE = {ExtensionOID.BASIC_CONSTRAINTS, ExtensionOID.KEY_USAGE, ExtensionOID.EXTENDED_KEY_USAGE}
 ERRORI_X509 = (ValueError, TypeError, x509.DuplicateExtension, x509.UnsupportedGeneralNameType, UnsupportedAlgorithm)
@@ -272,9 +271,7 @@ def _tstinfo(dati: bytes):
         tsa = resto.pop(0).figli()
     if resto and resto[0].tag == 0xA1:
         for e in resto.pop(0).figli():
-            x = _seq(e, "TSTInfo extension", 2, 3)
-            if len(x) == 3:   # only critical = TRUE is written in DER, and no extension is understood here
-                raise _no("TSTInfo: critical extension %s" % _oid(x[0], "extension"))
+            _seq(e, "TSTInfo extension", 2, 3)   # a critical one: rule 6c
     if resto:
         raise _forma("TSTInfo: unexpected members")
     return nome, atteso, quando, accuratezza, tsa
@@ -320,7 +317,7 @@ def _problema_chiave(c: x509.Certificate, giorno: str, lavoro: List[int]) -> Opt
     """Rule 6 for the key of every certificate of the path, the signer's and the anchor's included (0.4.0; until then
     only the TSA's own key, in _firma_tsa, was held to it), judged on the day `giorno`: RSA of 2048 bits or more, or
     ECDSA on a curve of CURVE (what _firma_tsa and _nome_firma read), AND admitted on that day by path_key_problem of
-    omega-nucleo-comune 0.10.0 (RSA of 3000 bits or more, of 1900 to 2999 bits before 2029-01-01, exponent odd with
+    omega-nucleo-comune 0.11.0 (RSA of 3000 bits or more, of 1900 to 2999 bits before 2029-01-01, exponent odd with
     2^16 < e < 2^256; and on every day an RSA key that passes NIST SP 800-89 5.3.3 tests 3 to 5). `lavoro`: what is
     left of LAVORO_RSA."""
     try:
@@ -380,24 +377,26 @@ def _problema_ca(c: x509.Certificate, quando: Fraction, ancora: bool, giorno: st
     return _problema_cert(c, quando, ancora) or _problema_chiave(c, giorno, lavoro)
 
 
-def _catena(firmatario, certi, radici, quando: Fraction, giorno: str) -> list:
+def _catena(firmatario, certi, radici, quando: Fraction, giorno: str, memo=None) -> list:
     """The shortest path from the signer to an anchor, at most MAX_CATENA issuers, as pairs (certificate, its issuer)
     from the one the anchor signed down to the signer's; none = MarcaError with the first defect met. An issuer whose
     key is not admitted on `giorno` is skipped, so that a weak twin of an issuer is not chosen.
 
     Breadth first. An issuer met again is taken again only with fewer intermediate certificates counted below it:
     everything else rule 6 asks of it does not depend on the path, so no path within the bounds is missed. Each issuer
-    is taken at most MAX_CATENA times, each signature verified and each key tested once."""
-    lavoro = [LAVORO_RSA]
-    p = _problema_chiave(firmatario, giorno, lavoro) or _problema_cert(firmatario, quando, False)
+    is taken at most MAX_CATENA times, each signature verified and each key tested once, also between two calls with the
+    same `memo`: (what is left of LAVORO_RSA, (DER, DER of an issuer) → the issuer's key verifies the signature,
+    (DER, whether it is an anchor) → its defect or None)."""
+    lavoro, firme, problemi = memo or ([LAVORO_RSA], {}, {})
+    if None not in problemi:
+        problemi[None] = _problema_chiave(firmatario, giorno, lavoro) or _problema_cert(firmatario, quando, False)
+    p = problemi[None]
     if p:
         raise _no("the TSA's certificate: " + p)
     ancore = {c.public_bytes(Encoding.DER) for c in radici}
     per_nome: dict = {}               # subject → {DER: certificate}, the anchors first
     for e in radici + certi:
         per_nome.setdefault(e.subject, {})[e.public_bytes(Encoding.DER)] = e
-    firme: dict = {}                  # (DER, DER of an issuer) → the issuer's key verifies the signature
-    problemi: dict = {}               # DER of an issuer → _problema_ca
     minimo = {firmatario.public_bytes(Encoding.DER): -1}   # DER → fewest certificates counted below it; never the signer
     difetti: List[str] = []
     livello = [(firmatario, 0, [])]   # (certificate, intermediates counted below its issuer, path up to it)
@@ -416,16 +415,18 @@ def _catena(firmatario, certi, radici, quando: Fraction, giorno: str) -> list:
                         firme[coppia] = False
                 if not firme[coppia]:
                     continue
-                if der not in problemi:
-                    problemi[der] = _problema_ca(e, quando, der in ancore, giorno, lavoro)
-                p = problemi[der]
+                ancora = der in ancore
+                if (der, ancora) not in problemi:   # a key found good as the other of the two is not tested again
+                    problemi[der, ancora] = (_problema_cert(e, quando, ancora) if problemi.get((der, not ancora), "") is None
+                                             else _problema_ca(e, quando, ancora, giorno, lavoro))
+                p = problemi[der, ancora]
                 if p is None:
                     massimo = _estensione(e, ExtensionOID.BASIC_CONSTRAINTS).value.path_length
                     p = "path length exceeded" if massimo is not None and sotto > massimo else None
                 if p:
                     difetti.append("issuer certificate %x: %s" % (e.serial_number, p))
                     continue
-                if der in ancore:
+                if ancora:
                     return [(c, e)] + percorso
                 minimo[der] = sotto
                 # RFC 5280 6.1.4 (l): a self-issued certificate is not counted
@@ -465,55 +466,30 @@ def _singolo(attributi: dict, o: str, cosa: str) -> _Nodo:
     return v[0]
 
 
-def _ess_nomina(nodo: _Nodo, oid: str, c: x509.Certificate) -> Optional[str]:
-    """None when this ESSCertID (RFC 5035 §6) or ESSCertIDv2 (RFC 5035 §4) names `c`, otherwise what differs."""
-    f = _seq(nodo, "ESSCertID", 1, 3)
-    nome = "sha256" if oid == OID_ESS_2 else "sha1"     # RFC 2634: the hash of ESSCertID is SHA-1 by definition
-    if oid == OID_ESS_2 and f[0].tag == 0x30:
-        nome = _hash(f.pop(0), "ESSCertIDv2")
-    if not f or _ottetti(f[0], "certHash") != hashlib.new(nome, c.public_bytes(Encoding.DER)).digest():
-        return "certificate"
-    if len(f) > 2:
-        raise _forma("ESSCertID: members")
-    if len(f) == 2:
-        s = _seq(f[1], "issuerSerial", 2, 2)
-        nomi = _di_tipo(s[0], 0x30, "issuerSerial.issuer").figli()
-        if (not any(g.tag == 0xA4 and g.valore == c.issuer.public_bytes() for g in nomi)
-                or _intero(s[1], "issuerSerial.serial") != c.serial_number):
-            return "issuer or serial"
-    return None
+def _percorso(token: bytes, firmatario, certi, radici, quando: Fraction, giorno: str) -> list:
+    """The path of rule 6a (_catena) that agrees with the certificates the token names, by rule 10 of "A check by openssl"
+    of omega-nucleo-comune, whose other two points (genTime, critical extensions) are asked with it; else MarcaError."""
+    memo, trovati = ([LAVORO_RSA], {}, {}), []
+    primo = _catena(firmatario, certi, radici, quando, giorno, memo)
 
-
-def _ess(attributi: dict, firmatario) -> list:
-    """RFC 5816 / RFC 5035: the first certificate id names the signer's certificate. → the ids after the first, as
-    (attribute, node): they limit the path (_ess_percorso). Both attributes, when both are there, are read."""
-    presenti = [o for o in (OID_ESS_2, OID_ESS_1) if o in attributi] or [OID_ESS_1]
-    altri = []
-    for oid in presenti:
-        v = _seq(_singolo(attributi, oid, "signing-certificate"), "SigningCertificate", 1, 2)
-        ids = _di_tipo(v[0], 0x30, "ESSCertIDs").figli()
-        if not ids:
-            raise _forma("ESSCertIDs: empty")
-        differisce = _ess_nomina(ids[0], oid, firmatario)
-        if differisce:
-            raise _no("the signing-certificate attribute names another " + differisce)
-        altri += [(oid, n) for n in ids[1:]]
-    return altri
-
-
-def _ess_percorso(altri: list, emittenti: list, ancore: set) -> None:
-    """Rule 6c. RFC 5035 §3 (and §5 for version 1): «subsequent certificates limit the set of certificates that are
-    used during validation»: each certificate of the path that is not an anchor is named, in each attribute that has
-    ids after the first. And each such id names a certificate of the path: this half is not in the RFC, it is its
-    erratum 6566 (held for document update) and what OpenSSL 3 does."""
-    for oid, n in altri:
-        if all(_ess_nomina(n, oid, e) for e in emittenti):
-            raise _no("the signing-certificate attribute names a certificate that is not in the path")
-    for oid in {o for o, _ in altri}:
-        for e in emittenti:
-            if e.public_bytes(Encoding.DER) not in ancore and all(_ess_nomina(n, o, e) for o, n in altri if o == oid):
-                raise _no("the signing-certificate attribute limits the path and does not name certificate %x of it"
-                          % e.serial_number)
+    def regge(cime, sotto) -> bool:
+        try:
+            trovati.append(_catena(firmatario, [c for c in certi + radici if c.public_bytes(Encoding.DER) in sotto],
+                                   [c for c in radici if c.public_bytes(Encoding.DER) in cime], quando, giorno, memo))
+        except MarcaError:   # classe-ok: C9 no path is the answer asked for
+            return False
+        return True
+    ders = [[c.public_bytes(Encoding.DER) for c in x] for x in ([firmatario], radici, certi)]
+    perche = rfc3161.token_problem(token, ders[0][0], ders[1], ders[2], regge)
+    if perche == "not_read":
+        raise _forma("a member of the token, or of its signing-certificate attribute, is not in its form")
+    if perche:
+        raise _no({"named_certificate": "the signing-certificate attribute names another certificate than the signer's, or "
+                                        "others that do not agree with the path",
+                   "critical_extension": "TSTInfo: a critical extension that is not known",
+                   "gen_time": "genTime is not in the form of RFC 3161"}[perche])
+    # the last path asked for: every certificate the token names is on it (without any one of them there is none)
+    return trovati[-1] if trovati else primo
 
 
 def _firma_tsa(firmatario, oid: str, hash_attributi: str, firma: bytes, dati: bytes) -> None:
@@ -615,7 +591,6 @@ def _verifica(token: bytes, impronta_di, radici, giorno: Optional[str]):
     if _ottetti(_singolo(attributi, OID_MESSAGE_DIGEST, "message-digest"), "message-digest") != \
             hashlib.new(h, tst).digest():
         raise _no("message-digest attribute: the token was changed")
-    altri = _ess(attributi, firmatario)
     oid_firma = _algoritmo(si[4], "signatureAlgorithm")
     _firma_tsa(firmatario, oid_firma, h, _ottetti(si[5], "signature"), b"\x31" + si[3].grezzo[1:])   # RFC 5652 §5.4
 
@@ -628,8 +603,7 @@ def _verifica(token: bytes, impronta_di, radici, giorno: Optional[str]):
     if tsa is not None and (len(tsa) != 1 or tsa[0].tag != 0xA4
                             or tsa[0].valore != firmatario.subject.public_bytes()):
         raise _no("TSTInfo.tsa is not the signer (RFC 3161 §2.4.2)")
-    percorso = _catena(firmatario, certi, list(radici), quando, giorno)
-    _ess_percorso(altri, [e for _, e in percorso], {c.public_bytes(Encoding.DER) for c in radici})
+    percorso = _percorso(token, firmatario, certi, list(radici), quando, giorno)
     nomi = [str(v.value) for o in (NameOID.ORGANIZATION_NAME, NameOID.COMMON_NAME)
             for v in firmatario.subject.get_attributes_for_oid(o)]
     algoritmi = [_nome_firma(oid_firma, firmatario.public_key(), h)] + [

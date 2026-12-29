@@ -90,7 +90,15 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
       same proposal for RFC 2634, erratum 6562, was rejected the same day with the note that RFC 5035 offers a
       replacement for that section) and what `openssl ts -verify` 3.0.22 does. It is taken here as this verifier's rule.
 
-   The order is free. Otherwise `marca_non_valida`. Read on 2026-12-29 at rfc-editor.org: RFC 5035 and RFC 5816 are
+   It is rule 10 of "A check by openssl" of omega-nucleo-comune 0.11.0 (`pq_scitt/_nucleo/rfc3161.py`, `token_problem`),
+   the same code in every work that uses it. The path is looked for among the certificates the token names: when the
+   token or `--tsa-ca` hold two certificates of one issuer, or an intermediate that is an anchor too, their order does
+   not count. The issuerSerial of an id holds one directoryName (RFC 5035 §4: «MUST contain only the issuer name from the
+   certificate encoded in the directoryName choice»), compared as RFC 5280 §7.1 says; up to 0.5.0 the signer's could hold
+   others beside it, and was compared by its bytes. At most 8 ids after the
+   signer's in one attribute, a repeated one counted each time: a limit of this verifier, not of the RFC.
+
+   The order is free. Otherwise `marca_non_valida`, or `marca_fuori_forma` for an attribute that cannot be read. Read on 2026-12-29 at rfc-editor.org: RFC 5035 and RFC 5816 are
    not updated nor obsoleted, and no verified erratum touches these sentences.
 
    Up to 0.5.0 a token of a TSA under your anchors that named a certificate outside its path was accepted, and
@@ -99,7 +107,8 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    **Where this verifier and OpenSSL 3 differ, on purpose.** A list that names some issuers of the path and not all
    of them is accepted by `openssl ts -verify` 3.0.22 and refused here, by point 1 (the test
    `test_a_list_that_leaves_out_an_issuer_is_refused_here_and_not_by_openssl_3` keeps it so). Of 22 tokens made for
-   this comparison, 3 are of this kind; on the other 19 the two agree.
+   this comparison, 3 are of this kind; on the other 19 the two agree. The other way, OpenSSL builds one path and then
+   looks at the names: with two certificates of one issuer it refuses, by their order, a token that is accepted here.
 
    Measured on 2026-12-29 on the 1 249 distinct tokens of real TSAs found on one machine: 301 that name more than
    one certificate (300 of Sectigo with three, one of ACCV with two), judged with the anchors of a Debian 12 system
@@ -109,9 +118,14 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    2 (tried on a made token, not on a real one): the anchor to give is the one the named path
    ends in.
 
+   **6d, the extensions of the token** (0.6.0). A critical extension of the TSTInfo is refused, `marca_non_valida`, but
+   qcStatements (ETSI EN 319 422 V1.1.1, §9.1), which 0.5.0 refused too. The refusal is a choice of this verifier: RFC 5280
+   §4.2 asks it of a certificate, and RFC 3161 §2.4.2 says that requesters «are not mandated to understand the
+   semantics of any extension» of a token.
+
    **6b, the keys** (since 0.4.0 of every certificate of the path; 0.3.0 checked only the TSA's). RSA of 2048 bits or
    more, or ECDSA on P-256, P-384 or P-521, **and** admitted by rule 6 of "A check by openssl" of omega-nucleo-comune
-   0.10.0 (`path_key_problem`, after ECCG Agreed Cryptographic Mechanisms v3.0, ETSI TS 119 312 V2.1.1 and EU DSS
+   0.11.0 (`path_key_problem`, after ECCG Agreed Cryptographic Mechanisms v3.0, ETSI TS 119 312 V2.1.1 and EU DSS
    6.5.2) on the day of the check (`verify`: the day of the clock; `verifica_token(..., adesso)` and
    `verifica_cartella(..., adesso=)`: the day of `adesso`): RSA of 3000 bits or more on every day, RSA of 2048 to 2999
    bits only before 2029-01-01 (up to 2028-12-31), and an RSA exponent odd with 2^16 < e < 2^256. Since 0.5.0, on every
