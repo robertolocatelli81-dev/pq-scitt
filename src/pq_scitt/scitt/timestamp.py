@@ -466,7 +466,7 @@ def _singolo(attributi: dict, o: str, cosa: str) -> _Nodo:
 
 
 def _ess_nomina(nodo: _Nodo, oid: str, c: x509.Certificate) -> Optional[str]:
-    """None when this ESSCertID (RFC 2634 §5.4.1) or ESSCertIDv2 (RFC 5035 §4) names `c`, otherwise what differs."""
+    """None when this ESSCertID (RFC 5035 §6) or ESSCertIDv2 (RFC 5035 §4) names `c`, otherwise what differs."""
     f = _seq(nodo, "ESSCertID", 1, 3)
     nome = "sha256" if oid == OID_ESS_2 else "sha1"     # RFC 2634: the hash of ESSCertID is SHA-1 by definition
     if oid == OID_ESS_2 and f[0].tag == 0x30:
@@ -502,9 +502,10 @@ def _ess(attributi: dict, firmatario) -> list:
 
 
 def _ess_percorso(altri: list, emittenti: list, ancore: set) -> None:
-    """RFC 5035 §4: «subsequent certificates limit the set of certificates that are used during validation». Each id
-    after the first names a certificate of the path, and each certificate of the path that is not an anchor is named
-    in each attribute that has such ids. An anchor is the verifier's choice: it may be named or not."""
+    """Rule 6c. RFC 5035 §3 (and §5 for version 1): «subsequent certificates limit the set of certificates that are
+    used during validation»: each certificate of the path that is not an anchor is named, in each attribute that has
+    ids after the first. And each such id names a certificate of the path: this half is not in the RFC, it is its
+    erratum 6566 (held for document update) and what OpenSSL 3 does."""
     for oid, n in altri:
         if all(_ess_nomina(n, oid, e) for e in emittenti):
             raise _no("the signing-certificate attribute names a certificate that is not in the path")

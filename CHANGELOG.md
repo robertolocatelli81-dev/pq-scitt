@@ -7,12 +7,14 @@ values of `--alg` and the time-stamp tokens of the first entry below. The compos
 
 - Security: a time-stamp token whose signing-certificate attribute named, after the signer's certificate, a certificate
   that is not in the token's certification path was accepted by `pq-scitt verify --tsa-ca` and `pq-scitt timestamp`
-  (0.3.0, 0.4.0 and 0.5.0 read only the first id). RFC 5035 §4: «subsequent certificates limit the
-  set of certificates that are used during validation»; `openssl ts -verify` 3.0.22 refuses such a token. Now refused,
-  `marca_non_valida`, and so is a list that leaves out an issuer of the path (rule 6c of `docs/TIMESTAMP.md`). Only the
+  (0.3.0, 0.4.0 and 0.5.0 read only the first id). `openssl ts -verify` 3.0.22 refuses such a token. Now refused, `marca_non_valida`
+  (rule 6c of `docs/TIMESTAMP.md`: erratum 6566 of RFC 5035, held for document update, and what OpenSSL 3 does). And
+  RFC 5035 §3: «subsequent certificates limit the set of certificates that are used during validation»: a list that
+  leaves out an issuer of the path is refused too. In this one point the verifier asks more than OpenSSL 3, which
+  accepts such a list: 3 of the 22 tokens made for the comparison; a test keeps the difference. Only the
   TSA can make such a token, because the attribute is signed: nobody else can turn a token that holds into one of
   these, or the reverse. 301 tokens of Sectigo and ACCV that name their path verify as before (`docs/TIMESTAMP.md`).
-  Tests: `test_certificates_named_after_the_signer_limit_the_path` (26 forms) and four more forms judged by `openssl ts`
+  Tests: `test_certificates_named_after_the_signer_limit_the_path` (27 forms) and seven more forms judged by `openssl ts`
   in `TestOpenssl`.
 
 - New command `pq-scitt verify-statement`: verifies a Transparent Statement made by another implementation, offline, with

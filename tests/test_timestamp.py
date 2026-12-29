@@ -270,9 +270,9 @@ class TestToken(Base):
             return e.motivo
 
     def test_certificates_named_after_the_signer_limit_the_path(self):
-        """RFC 5035 §4: «subsequent certificates limit the set of certificates that are used during validation». Up to
-        0.5.0 only the first id was read: a token naming a certificate outside its path was accepted, and
-        `openssl ts -verify` refuses it."""
+        """Rule 6c. RFC 5035 §3: «subsequent certificates limit the set of certificates that are used during
+        validation». Up to 0.5.0 only the first id was read: a token naming a certificate outside its path was
+        accepted, and `openssl ts -verify` refuses it."""
         cid, attr = ess_id, ess_attributo
         ca2 = T.certificato("root 2", ca=True)
         inter1 = T.certificato("intermediate 1", ca2, ca=True)
@@ -1094,6 +1094,38 @@ class TestOpenssl(Base):
                 except tm.MarcaError:
                     nostro = False
                 self.assertEqual(nostro, atteso)
+
+
+    def test_a_list_that_leaves_out_an_issuer_is_refused_here_and_not_by_openssl_3(self):
+        """Rule 6c asks more than OpenSSL 3 and 4 in this one point, on purpose: the text of RFC 5035 §3 is the rule.
+        An `openssl` that is not OpenSSL 3 or 4 (LibreSSL, 1.1.1) is not asked: what it does here was not measured."""
+        firma = bytes(range(64))
+        ca2 = T.certificato("root 2", ca=True)
+        inter1 = T.certificato("intermediate 1", ca2, ca=True)
+        inter2 = T.certificato("intermediate 2", inter1, ca=True)
+        tsa2 = T.certificato("tsa 2", inter2)
+        for nome, c in (("q", tm.richiesta(firma)), ("ca", T.pem(ca2[1])), ("inter", T.pem(inter1[1], inter2[1]))):
+            with open(self.p(nome), "wb") as f:
+                f.write(c)
+        tst = T.tstinfo(tm.impronta(firma, "sha512"), IAT, accuratezza=1)
+        versione = subprocess.run(["openssl", "version"], capture_output=True, timeout=60).stdout.decode("ascii", "replace")
+        for nome, nominati, nostro, loro in (("every issuer", (inter2[1], inter1[1]), True, True),
+                                            ("the first issuer alone", (inter2[1],), False, True),
+                                            ("the second issuer alone", (inter1[1],), False, True)):
+            with self.subTest(nome):
+                tok = T.token(tst, tsa2, [inter2[1], inter1[1]], ess=None,
+                              extra=[ess_attributo(*(ess_id(c) for c in (tsa2[1],) + nominati))])
+                try:
+                    esito = isinstance(tm.verifica_token(tok, firma, tm.carica_radici(T.pem(ca2[1]))), tm.Marca)
+                except tm.MarcaError as e:
+                    esito = e.motivo != "marca_non_valida"
+                self.assertEqual(esito, nostro)
+                if versione.startswith(("OpenSSL 3.", "OpenSSL 4.")):
+                    with open(self.p("r"), "wb") as f:
+                        f.write(T.risposta(tok))
+                    r = self.ts("-verify", "-in", self.p("r"), "-queryfile", self.p("q"), "-CAfile", self.p("ca"),
+                                "-untrusted", self.p("inter"))
+                    self.assertEqual(r.returncode == 0, loro, r.stderr)
 
 
 class TestNameOnScreen(unittest.TestCase):

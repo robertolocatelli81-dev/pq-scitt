@@ -71,21 +71,43 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    | issuer with an extKeyUsage without time-stamping | accepted | refused |
    | a certificate that can be reached by several branches | tried once, a valid path could be missed | every path within the bounds |
 
-   **6c, the certificates the token names** (0.6.0; up to 0.5.0 only the first was read). RFC 5035 §4, as RFC 2634
-   §5.4 before it: «The first certificate identified in the sequence of certificate identifiers MUST be the certificate
-   used to verify the signature», and «If more than one certificate is present, subsequent certificates limit the set of
-   certificates that are used during validation». Here: every id after the first names a certificate of the path of
-   rule 6a (by its hash and, when the id has one, by issuer and serial number), and every certificate of that path which
-   is not an anchor of `--tsa-ca` is named; the anchor may be named or not, the order is free. When both attributes are
-   there (`signing-certificate` and `signing-certificate-v2`) each one is read this way. Otherwise `marca_non_valida`.
-   A token of a TSA under your anchors that named a certificate outside its path was accepted up to 0.5.0, and
-   `openssl ts -verify` (3.0.22) refuses it: only the TSA can make one, since the attribute is signed. This rule
-   asks more than OpenSSL 3.0.22 in one point: a list that names some issuers of the path and not all of them is
-   accepted there and refused here. Measured on 2026-12-29 on the 1 249 distinct tokens of real TSAs found on one
-   machine: 301 that name more than one certificate (300 of Sectigo with three, one of ACCV with two), judged with the
-   anchors of a Debian 12 system store (ca-certificates 20250419~deb12u2), all verify with `openssl ts -verify`, with
-   0.5.0 and here. With the self-signed twin of a named cross-certificate as the only anchor such a token is refused,
-   here as by OpenSSL: the anchor to give is the one the named path ends in.
+   **6c, the certificates the token names** (0.6.0; up to 0.5.0 only the first was read). The text in force is
+   RFC 5035 §3 for `signing-certificate-v2` (§5 says the same for `signing-certificate`; RFC 5816 lets a token carry
+   either): «The first certificate identified in the sequence of certificate identifiers MUST be the certificate used
+   to verify the signature», and «If more than one certificate is present, subsequent certificates limit the set of
+   certificates that are used during validation. Certificates can be either attribute certificates (limiting
+   authorizations) or public key certificates (limiting path validation). […] If only the signing certificate is
+   present in the sequence, there are no restrictions on the set of certificates used in validating the signature».
+   Here, when a token names more than one certificate, in each attribute that does:
+
+   1. every certificate of the path of rule 6a that is not an anchor of `--tsa-ca` is named (by its hash and, when
+      the id has one, by issuer and serial number). This is the sentence of the RFC. That sentence has no «MUST», and
+      it does not say whether the anchor is among the certificates «used during validation»: leaving the anchor free,
+      named or not, is this verifier's reading.
+   2. every id after the first names a certificate of that path, the anchor included. This is **not** in the text of
+      the RFC: it is what its erratum 6566 proposes («all certificates referenced there MUST be part of the signature
+      validation chain»; reported 2021-04-29, held for document update on 2025-04-03, so not part of the RFC; the
+      same proposal for RFC 2634, erratum 6562, was rejected the same day with the note that RFC 5035 offers a
+      replacement for that section) and what `openssl ts -verify` 3.0.22 does. It is taken here as this verifier's rule.
+
+   The order is free. Otherwise `marca_non_valida`. Read on 2026-12-29 at rfc-editor.org: RFC 5035 and RFC 5816 are
+   not updated nor obsoleted, and no verified erratum touches these sentences.
+
+   Up to 0.5.0 a token of a TSA under your anchors that named a certificate outside its path was accepted, and
+   `openssl ts -verify` (3.0.22) refuses it. Only the TSA can make one, since the attribute is signed.
+
+   **Where this verifier and OpenSSL 3 differ, on purpose.** A list that names some issuers of the path and not all
+   of them is accepted by `openssl ts -verify` 3.0.22 and refused here, by point 1 (the test
+   `test_a_list_that_leaves_out_an_issuer_is_refused_here_and_not_by_openssl_3` keeps it so). Of 22 tokens made for
+   this comparison, 3 are of this kind; on the other 19 the two agree.
+
+   Measured on 2026-12-29 on the 1 249 distinct tokens of real TSAs found on one machine: 301 that name more than
+   one certificate (300 of Sectigo with three, one of ACCV with two), judged with the anchors of a Debian 12 system
+   store (ca-certificates 20250419~deb12u2), all verify with `openssl ts -verify`, with 0.5.0 and here. Each of them
+   names every issuer of its path: no real token with a partial list was found, so point 1 is tried on made tokens
+   only. With the self-signed twin of a named cross-certificate as the only anchor such a token is refused by point
+   2 (tried on a made token, not on a real one): the anchor to give is the one the named path
+   ends in.
 
    **6b, the keys** (since 0.4.0 of every certificate of the path; 0.3.0 checked only the TSA's). RSA of 2048 bits or
    more, or ECDSA on P-256, P-384 or P-521, **and** admitted by rule 6 of "A check by openssl" of omega-nucleo-comune
