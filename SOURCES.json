@@ -55,7 +55,7 @@
       "kind": "ietf-draft",
       "ref": "draft-ietf-scitt-receipts-ccf-profile",
       "pinned": "08 Active",
-      "why": "receipts of the CCF ledger (the verifiable data structure it asks IANA for, 2, is refused here: vds_non_ammesso); read on 2026-12-26"
+      "why": "receipts of the CCF ledger, verified by pq-scitt verify-statement as revision 08 says (docs/FOREIGN.md, rule 7); vds 2 is asked of IANA, not assigned yet"
     },
     {
       "id": "cose-sphincs-plus",
@@ -84,6 +84,20 @@
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
       "pinned": "3a7df4c2342df09924bbeb16306a82e8c337def3",
       "why": "this check itself: the last commit that changed fonti.py (.github/workflows/sources-drift.yml checks the file out at the tag v0.10.0, 4794457, where it is the same)"
+    },
+    {
+      "id": "did-x509",
+      "kind": "github-commit",
+      "ref": "microsoft/did-x509@main:test-vectors.json",
+      "pinned": "38405b992d4e5e0de173a42a193c342a84db3cf6",
+      "why": "the did:x509 method version 0 and its test vectors (docs/FOREIGN.md, rule 11); the CI downloads them, sha256 pinned in tests/test_foreign.py"
+    },
+    {
+      "id": "scitt-ccf-ledger-files",
+      "kind": "github-commit",
+      "ref": "microsoft/scitt-ccf-ledger@main:test/transparent_statements",
+      "pinned": "1bb495d129824e6d69a8aab299b6a76df0f9debf",
+      "why": "the statements and receipts of tests/data/foreign_scitt_ccf_ledger.json (MIT, NOTICE)"
     }
   ]
 }

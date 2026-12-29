@@ -1,6 +1,6 @@
-# Composite signature ML-DSA-65 + ECDSA P-384: rules (0.4.0, table of algorithms version 1)
+# Composite signature ML-DSA-65 + ECDSA P-384: rules (0.4.0, table of algorithms version 2)
 
-Status: in pq-scitt 0.4.0. Sources read on 2026-12-18.
+Status: in pq-scitt 0.4.0; the table of rule 5 grew in 0.6.0. Sources read on 2026-12-18, ETSI TS 119 312 on 2026-12-29.
 
 ## Why
 
@@ -8,9 +8,10 @@ An export signed with Ed25519 alone rests on an algorithm that NIST IR 8547 (fin
 doi:10.6028/NIST.IR.8547), Table 2, lists as "Deprecated after 2030, Disallowed after 2035". An export signed with
 ML-DSA-65 alone rests on an algorithm standardised in 2024 (FIPS 204). A composite signature is valid only if both parts
 are (RFC 10073 §3.3): who forges it has to break both. It is the form for a statement that has to be believed for
-twenty years. ETSI TS 119 312 V2.1.1 (2026-06), clause 6.4, lists "ECDSA (P-256/P-384)" with "ML-DSA-65" among its
-recommended hybrid combinations and says that "Acceptance requires both signatures to be valid"; that table is about
-two signatures computed over the same data, in CAdES, XAdES and PAdES, not about COSE or about RFC 10073.
+twenty years. ETSI TS 119 312 V2.2.1 (2026-12), Table 3.3, lists "ECDSA (P-256/P-384)" with "ML-DSA-65" among its
+recommended hybrid combinations, and clause 6.4.1 says that "rejection of either component shall cause the overall
+signature verification to fail"; its Note 2 names RFC 10073 for certificates. That table is for CAdES, XAdES and PAdES,
+not for COSE. Two exports with registered numbers instead of one composite: `docs/PAIR.md`.
 
 ## The algorithm
 
@@ -47,9 +48,14 @@ two signatures computed over the same data, in CAdES, XAdES and PAdES, not about
    | 1 | -8 | EdDSA, here Ed25519 only (RFC 9053; deprecated by RFC 9864) | 0.1.0 |
    | 1 | -49 | ML-DSA-65, empty context (RFC 9964) | 0.1.0 |
    | 1 | -65556 | rule 1 and rule 2 of this document | 0.4.0 |
+   | 2 | -48 | ML-DSA-44, empty context (RFC 9964): 1312-byte key, 2420-byte signature | 0.6.0 |
+   | 2 | -50 | ML-DSA-87, empty context (RFC 9964): 2592-byte key, 4627-byte signature | 0.6.0 |
+   | 2 | -51 | ESP384, ECDSA on P-384 with SHA-384 (RFC 9864): the key is the uncompressed point (97 bytes), the signature `r` and `s`, 48 bytes each, with low `s` as in rule 2 (`firma_ecdsa_s_alta`) | 0.6.0 |
 
    An entry is never changed or removed. An export under `omega-scitt/1` or `omega-scitt/2` that carries -65556 means
-   rule 1 for as long as these profiles are read.
+   rule 1 for as long as these profiles are read. A version older than a row refuses its number (`alg_non_atteso`). Keys
+   for the rows of version 2: `file:` (PEM PKCS #8; for ML-DSA also the 64 hexadecimal digits of the seed) or
+   `--effimere`; the KMS and HSM schemes refuse them.
 6. When IANA registers a number for `ML-DSA-65-ES384` and the document that registers it describes the algorithm of
    rule 1, that number becomes a new row of the table, in a new table version. New exports use it; the exports with
    -65556 stay valid and are verified as before. The two numbers are two algorithms for the verifier: a statement

@@ -2,6 +2,7 @@
 
     pq-scitt export ...                    pq_scitt.scitt.export._main
     pq-scitt verify ...                    pq_scitt.scitt.verify._main
+    pq-scitt verify-statement ...          pq_scitt.scitt.foreign._main (statements made by others, docs/FOREIGN.md)
     pq-scitt timestamp {request,attach}    pq_scitt.scitt.timestamp._main (RFC 3161 token, docs/TIMESTAMP.md)
     pq-scitt verify-ledger ...             pq_scitt.ledger.verify.main
     pq-scitt verify-ledger-standalone ...  pq_scitt.ledger.standalone.main
@@ -25,6 +26,11 @@ def _export(argv):
 def _verify(argv):
     from pq_scitt.scitt import verify
     return verify._main(argv)
+
+
+def _verify_statement(argv):
+    from pq_scitt.scitt import foreign
+    return foreign._main(argv)
 
 
 def _timestamp(argv):
@@ -63,6 +69,7 @@ def _anchor(argv):
 COMANDI = {
     "export": _export,
     "verify": _verify,
+    "verify-statement": _verify_statement,
     "timestamp": _timestamp,
     "verify-ledger": _verify_ledger,
     "verify-ledger-standalone": _verify_ledger_standalone,

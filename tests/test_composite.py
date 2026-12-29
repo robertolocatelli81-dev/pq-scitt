@@ -285,12 +285,12 @@ class TestNelProfilo(unittest.TestCase):
     def test_il_numero_e_di_uso_privato(self):
         self.assertEqual(ALG, -65556)
         self.assertLess(ALG, -65536)                                       # IANA: "less than -65536"
-        self.assertEqual(sx.ALG_AMMESSI, (-19, -8, -49, -65556))
-        self.assertEqual(sx.TABELLA_ALG, 1)
+        self.assertEqual(sx.ALG_AMMESSI, (-19, -8, -49, -65556, -48, -50, -51))
+        self.assertEqual(sx.TABELLA_ALG, 2)
         self.assertEqual(sx.LUNGHEZZA_CHIAVE[ALG], 2049)
         for n, ammessa in ((3316, False), (3317, True), (3413, True), (3414, False), (3309, False), (64, False)):
             self.assertEqual(sx.lunghezza_firma_ammessa(ALG, n), ammessa, n)
-        for alg, n in ((-19, 64), (-8, 64), (-49, 3309)):
+        for alg, n in ((-19, 64), (-8, 64), (-49, 3309), (-48, 2420), (-50, 4627), (-51, 96)):
             self.assertTrue(sx.lunghezza_firma_ammessa(alg, n))
             self.assertFalse(sx.lunghezza_firma_ammessa(alg, n + 1) or sx.lunghezza_firma_ammessa(alg, n - 1))
 
@@ -444,7 +444,7 @@ class TestChiaviECLI(unittest.TestCase):
 
     def test_cli_effimere_ogni_numero_ha_le_sue_chiavi(self):
         """--effimere makes the keys of the algorithm asked for: the export verifies under that number only."""
-        for alg in (-19, -8, -49):
+        for alg in (-19, -8, -49, -48, -50, -51):
             u = os.path.join(self.d, "e%d" % -alg)
             self.assertEqual(sx._main([self.reg, u, "--nome", "r", "--payload", "chiaro", "--alg", str(alg),
                                        "--effimere"]), 0)
@@ -455,7 +455,7 @@ class TestChiaviECLI(unittest.TestCase):
             self.assertEqual(len(pub), 2 * sx.LUNGHEZZA_CHIAVE[alg], alg)
 
     def test_un_numero_senza_verificatore_non_passa_mai(self):
-        """A number outside the four, even with a valid signature of another algorithm and a length let through:
+        """A number outside the list, even with a valid signature of another algorithm and a length let through:
         `alg_non_atteso` from the verifier, False from the check the exporter makes on its own signatures; and the
         scheme of a key URI outside the list is refused."""
         from unittest import mock
@@ -506,7 +506,7 @@ class TestChiaviECLI(unittest.TestCase):
             self.assertNotIn(priv.hex()[:40].upper(), str(c.exception).upper())
         # the composite key file is not a key of the other algorithms
         p = T._chiave_file(self.d, "altro", priv.hex().encode())
-        for alg in (-19, -8, -49):
+        for alg in (-19, -8, -49, -48, -50, -51):
             with self.assertRaises(sx.ExportError):
                 sx.carica_firmatario("file:" + p, alg)
 

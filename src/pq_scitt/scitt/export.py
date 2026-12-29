@@ -45,9 +45,10 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 
-from cryptography.hazmat.primitives.asymmetric import ed25519, mldsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
 try:
     from pq_scitt.scitt import cbor as cbor
@@ -63,17 +64,26 @@ PROFILO_2 = "omega-scitt/2"
 VERSIONI = (1, 2)
 ALG_ED25519 = -19
 ALG_EDDSA = -8
-ALG_MLDSA65 = -49
+ALG_ESP384 = -51
+ALG_MLDSA44, ALG_MLDSA65, ALG_MLDSA87 = -48, -49, -50
+MLDSA = {ALG_MLDSA44: (mldsa.MLDSA44PrivateKey, mldsa.MLDSA44PublicKey),
+         ALG_MLDSA65: (mldsa.MLDSA65PrivateKey, mldsa.MLDSA65PublicKey),
+         ALG_MLDSA87: (mldsa.MLDSA87PrivateKey, mldsa.MLDSA87PublicKey)}
 # docs/COMPOSITE.md, rules 3-6: id-MLDSA65-ECDSA-P384-SHA512 of RFC 10073 under a number "Reserved for Private Use"
 # (IANA COSE Algorithms: less than -65536). Not -56, the number draft-ietf-jose-pq-composite-sigs-07 asks for.
 ALG_COMPOSITA = -65556
-TABELLA_ALG = 1   # version of the table of docs/COMPOSITE.md, rule 5: it only grows
+TABELLA_ALG = 2   # version of the table of docs/COMPOSITE.md, rule 5: it only grows
 # The closed list of algorithms and the length of a signature of each: a number, or for the composite the range of
 # 3309 bytes of ML-DSA-65 plus a DER ECDSA signature of P-384 (8 to 104 bytes).
 LUNGHEZZA_FIRMA = {ALG_ED25519: 64, ALG_EDDSA: 64, ALG_MLDSA65: 3309,
-                   ALG_COMPOSITA: range(composite.FIRMA_MIN, composite.FIRMA_MAX + 1)}
-LUNGHEZZA_CHIAVE = {ALG_ED25519: 32, ALG_EDDSA: 32, ALG_MLDSA65: 1952, ALG_COMPOSITA: composite.LUNGHEZZA_PUB}
+                   ALG_COMPOSITA: range(composite.FIRMA_MIN, composite.FIRMA_MAX + 1),
+                   ALG_MLDSA44: 2420, ALG_MLDSA87: 4627, ALG_ESP384: 96}
+LUNGHEZZA_CHIAVE = {ALG_ED25519: 32, ALG_EDDSA: 32, ALG_MLDSA65: 1952, ALG_COMPOSITA: composite.LUNGHEZZA_PUB,
+                    ALG_MLDSA44: 1312, ALG_MLDSA87: 2592, ALG_ESP384: composite.P384_PUNTO}
 ALG_AMMESSI = tuple(LUNGHEZZA_FIRMA)
+# docs/PAIR.md, rule 1: one algorithm of each list; the composite is already two signatures
+ALG_CLASSICI, ALG_POST_QUANTISTICI = (ALG_ED25519, ALG_EDDSA, ALG_ESP384), tuple(MLDSA)
+COPPIE = frozenset((c, q) for c in ALG_CLASSICI for q in ALG_POST_QUANTISTICI)
 
 
 def lunghezza_firma_ammessa(alg: int, n: int) -> bool:
@@ -321,17 +331,44 @@ def firmatario_ed25519(chiave: ed25519.Ed25519PrivateKey, alg: int = ALG_ED25519
     return Firmatario(alg, chiave.public_key().public_bytes_raw(), chiave.sign)
 
 
-def _serve_mldsa() -> None:
+def _serve_mldsa(alg: int = ALG_MLDSA65) -> None:
     """cryptography 47.0.0 has the module and not the algorithm."""
     try:
-        mldsa.MLDSA65PrivateKey.from_seed_bytes(bytes(32))
+        MLDSA[alg][0].from_seed_bytes(bytes(32))
     except UnsupportedAlgorithm:
-        raise ExportError("this cryptography has no ML-DSA-65 (cryptography>=50.0.1 needed)") from None
+        raise ExportError("this cryptography has no ML-DSA (cryptography>=50.0.1 needed)") from None
 
 
-def firmatario_mldsa65(chiave: mldsa.MLDSA65PrivateKey) -> Firmatario:
+def firmatario_mldsa(chiave) -> Firmatario:
+    """ML-DSA-44, -65 or -87: the algorithm is the one of the key."""
+    alg = next((a for a, (privata, _) in MLDSA.items() if isinstance(chiave, privata)), None)
+    if alg is None:
+        raise ExportError("an ML-DSA private key is needed")
     # RFC 9964: empty ctx. sign(data) without context = empty context (FIPS 204 Algorithm 2).
-    return Firmatario(ALG_MLDSA65, chiave.public_key().public_bytes_raw(), chiave.sign)
+    return Firmatario(alg, chiave.public_key().public_bytes_raw(), chiave.sign)
+
+
+firmatario_mldsa65 = firmatario_mldsa   # its name up to 0.5.0
+
+
+def firmatario_esp384(chiave: ec.EllipticCurvePrivateKey) -> Firmatario:
+    """ESP384 (RFC 9864 §2.1): r || s, 48 bytes each (RFC 9053 §2.1), with low s (docs/COMPOSITE.md, rule 2)."""
+    if not isinstance(chiave, ec.EllipticCurvePrivateKey) or chiave.curve.name != "secp384r1":
+        raise ExportError("alg %d needs a P-384 key" % ALG_ESP384)
+
+    def firma(messaggio: bytes) -> bytes:
+        r, s = decode_dss_signature(chiave.sign(messaggio, ec.ECDSA(hashes.SHA384())))
+        return r.to_bytes(48, "big") + min(s, composite.ORDINE_P384 - s).to_bytes(48, "big")
+    return Firmatario(ALG_ESP384, chiave.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint), firma)
+
+
+def verifica_esp384(pub: bytes, firma: bytes, messaggio: bytes) -> bool:
+    """True, or InvalidSignature or ValueError; False: it verifies and s is high."""
+    r, s = int.from_bytes(firma[:48], "big"), int.from_bytes(firma[48:], "big")
+    ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), pub).verify(
+        encode_dss_signature(r, s), messaggio, ec.ECDSA(hashes.SHA384()))
+    return s <= composite.ORDINE_P384 // 2
 
 
 def firmatario_composita(priv: bytes) -> Firmatario:
@@ -400,14 +437,17 @@ def _chiave_da_byte(dati: bytes, alg: int) -> Firmatario:
             raise ExportError("key file: PEM not readable (encrypted or not PKCS#8)") from None
     elif len(testo) == 64 and re.fullmatch(rb"[0-9a-fA-F]{64}", testo):
         seme = bytes.fromhex(testo.decode("ascii"))
-        k = (mldsa.MLDSA65PrivateKey.from_seed_bytes(seme) if alg == ALG_MLDSA65
-             else ed25519.Ed25519PrivateKey.from_private_bytes(seme))
+        if alg == ALG_ESP384:
+            raise ExportError("key file: alg %d needs a PEM «PRIVATE KEY»" % alg)
+        k = MLDSA[alg][0].from_seed_bytes(seme) if alg in MLDSA else ed25519.Ed25519PrivateKey.from_private_bytes(seme)
     else:
         raise ExportError("key file: allowed formats PEM «PRIVATE KEY» or 64 hex digits")
-    if alg == ALG_MLDSA65:
-        if not isinstance(k, mldsa.MLDSA65PrivateKey):
-            raise ExportError("key file: alg -49 needs an ML-DSA-65 key")
-        return firmatario_mldsa65(k)
+    if alg in MLDSA:
+        if not isinstance(k, MLDSA[alg][0]):
+            raise ExportError("key file: alg %d needs an ML-DSA-%d key" % (alg, {-48: 44, -49: 65, -50: 87}[alg]))
+        return firmatario_mldsa(k)
+    if alg == ALG_ESP384:
+        return firmatario_esp384(k)
     if not isinstance(k, ed25519.Ed25519PrivateKey):
         raise ExportError("key file: alg %d needs an Ed25519 key" % alg)
     return firmatario_ed25519(k, alg)
@@ -417,10 +457,10 @@ def carica_firmatario(uri: str, alg: int) -> Firmatario:
     """CLOSED list of URIs (amendment 7): file:PATH; pkcs11:/awskms:/awskms-http:/vault:/nethsm: (Ed25519) and
     awskms-mldsa65: (ML-DSA-65) from the backends of pq_scitt/kms.py, reused. The private key of the
     KMS/HSM backends does not enter the process; the file: one does (like the file: backend of cryptovalid_kms)."""
-    if alg == ALG_MLDSA65:
-        _serve_mldsa()
+    if alg in MLDSA:
+        _serve_mldsa(alg)
     if alg not in LUNGHEZZA_FIRMA:
-        raise ExportError("allowed alg: -19, -8, -49, %d" % ALG_COMPOSITA)
+        raise ExportError("allowed alg: " + ", ".join(map(str, ALG_AMMESSI)))
     if type(uri) is not str:
         raise ExportError("key URI: string")
     schema, sep, resto = uri.partition(":")
@@ -432,6 +472,8 @@ def carica_firmatario(uri: str, alg: int) -> Firmatario:
         if alg == ALG_COMPOSITA:   # docs/COMPOSITE.md, rule 8: no backend signs both parts over M'
             raise ExportError("%s: no composite signature (alg %d) from a KMS or HSM: file: or --effimere"
                               % (schema, ALG_COMPOSITA))
+        if alg in (ALG_ESP384, ALG_MLDSA44, ALG_MLDSA87):
+            raise ExportError("%s: no alg %d from a KMS or HSM here: file: or --effimere" % (schema, alg))
         try:
             return _firmatario_kms(_cryptovalid_kms(), schema, resto, uri, alg)
         except ExportError:
@@ -482,8 +524,10 @@ def _firma_regge(alg: int, pub: bytes, firma: bytes, messaggio: bytes) -> bool:
     try:
         if alg == ALG_COMPOSITA:
             return composite.verifica_profilo(pub, firma=firma, messaggio=messaggio) is None
-        if alg == ALG_MLDSA65:
-            mldsa.MLDSA65PublicKey.from_public_bytes(pub).verify(firma, messaggio)
+        if alg in MLDSA:
+            MLDSA[alg][1].from_public_bytes(pub).verify(firma, messaggio)
+        elif alg == ALG_ESP384:
+            return verifica_esp384(pub, firma, messaggio)
         elif alg in (ALG_ED25519, ALG_EDDSA):
             # the signer's own fresh signature; the verifier asks more of the key (verify.py, ed25519_keys)
             ed25519.Ed25519PublicKey.from_public_bytes(pub).verify(firma, messaggio)   # classe-ok: C146 own signature
@@ -555,17 +599,21 @@ def aggiungi_receipt(statement: bytes, rcpt: bytes) -> bytes:
 
 def esporta(righe: Sequence[dict], *, nome: str, formato: str, issuer: Firmatario, ts: Firmatario,
             politica: Firmatario, iss_issuer: str, iss_ts: str, payload: str = "chiaro", versione: int = 1,
-            validita: Optional[dict] = None, revocate: Sequence[str] = (), adesso: Optional[int] = None) -> dict:
+            validita: Optional[dict] = None, revocate: Sequence[str] = (), adesso: Optional[int] = None,
+            sali_gemella: Optional[Sequence[bytes]] = None) -> dict:
     """Returns {'radice', 'tree_size', 'sub', 'statements' (leaves), 'transparent' (list of bytes), 'politica', 'sali'}.
     Leaf 0 is the policy; line i of the ledger is leaf i+1. payload: 'chiaro' (the whole line) or
     'riservato': in version 1 only the link idx/prev_hash/self_hash (amendment 6b, NOT confidential against
     predictable ledgers), in version 2 {idx, impegno} with a 32-byte salt per line (amendment 10; the salts are in
     'sali' and do NOT go into the export). Version 2: validita = {'issuer'|'ts'|'politica': (dal, fino)} in UTC seconds,
-    revocate = hex kids, adesso = iat of all signatures (default: clock)."""
+    revocate = hex kids, adesso = iat of all signatures (default: clock). sali_gemella: in /2 riservato, the salts of
+    the twin export of the same lines (docs/PAIR.md, rule 5), one per line."""
     if versione not in VERSIONI or type(versione) is not int:
         raise ExportError("allowed versione: 1, 2")
     if versione == 1 and (validita is not None or tuple(revocate) or adesso is not None):
         raise ExportError("validita, revocate and adesso exist only in version 2")
+    if sali_gemella is not None and (versione != 2 or payload != "riservato" or len(sali_gemella) != len(righe)):
+        raise ExportError("the salts of the twin: version 2 riservato only, one per line")
     if formato not in CTY_DI_FORMATO:
         raise ExportError("allowed formato: " + ", ".join(CTY_DI_FORMATO))
     if payload not in MODI_PAYLOAD:
@@ -588,7 +636,7 @@ def esporta(righe: Sequence[dict], *, nome: str, formato: str, issuer: Firmatari
     iat, sali = None, None
     if versione == 2:
         iat, revocate = _controlla_chiavi_v2(validita, revocate, adesso, issuer, ts, politica)
-    cty, contenuti, sali, catena = _payload_righe(righe, formato, payload, versione, [])
+    cty, contenuti, sali, catena = _payload_righe(righe, formato, payload, versione, list(sali_gemella or ()))
     doc_politica = {
         "profilo": PROFILO,
         "regola": "registra solo Signed Statement firmate da una ancora elencata, con alg uguale a quello "
@@ -690,7 +738,8 @@ def estendi(cartella_precedente: str, righe: Sequence[dict], *, nome: str, forma
         raise ExportError("invalid ledger hash chain, export refused: " + motivo)
     vecchi_sali: List[bytes] = []
     if versione == 2 and payload == "riservato":
-        if sali_precedenti is None or len(sali_precedenti) != m - 1:
+        # one per line of the new ledger: the salts of the twin, already extended (docs/PAIR.md, rule 5)
+        if sali_precedenti is None or len(sali_precedenti) not in (m - 1, len(righe)):
             raise ExportError("the salts of the previous export are needed, one per line (%d)" % (m - 1))
         vecchi_sali = list(sali_precedenti)
     elif sali_precedenti is not None:
@@ -912,8 +961,8 @@ def _main(argv=None) -> int:
     p.add_argument("--payload", choices=MODI_PAYLOAD, required=True,
                    help="chiaro = the whole line; riservato = only idx, prev_hash, self_hash")
     p.add_argument("--alg", type=int, choices=ALG_AMMESSI, default=ALG_ED25519,
-                   help="-19 Ed25519 (default), -8 EdDSA, -49 ML-DSA-65, %d ML-DSA-65 + ECDSA P-384 composite "
-                   "(docs/COMPOSITE.md). -19 and -8 are quantum-vulnerable: NIST IR 8547 deprecates them after 2030"
+                   help="-19 Ed25519 (default), -8 EdDSA, -51 ECDSA P-384, -48, -49, -50 ML-DSA-44, -65, -87, %d "
+                   "ML-DSA-65 + ECDSA P-384 composite (docs/COMPOSITE.md). -19, -8 and -51 are quantum-vulnerable: NIST IR 8547 deprecates them after 2030"
                    % ALG_COMPOSITA)
     p.add_argument("--iss", default="pq-scitt.issuer.local")
     p.add_argument("--iss-ts", default="pq-scitt.ts.local")
@@ -932,7 +981,8 @@ def _main(argv=None) -> int:
     p.add_argument("--estendi", metavar="CARTELLA",
                    help="extends the export in CARTELLA with the new lines and writes consistenza.json (amendment 11)")
     p.add_argument("--sali-precedenti",
-                   help="with --estendi, /2 riservato: salts of the previous export")
+                   help="/2 riservato: with --estendi, the salts of the previous export; otherwise those of the twin "
+                   "export of the same ledger, used again (docs/PAIR.md)")
     p.add_argument("--tsa-ca", metavar="PEM",   # classe-ok: C19 leggi_radici reads it first (exit 2)
                    help="with --estendi: trust anchors of the TSA, when the previous export carries a time-stamp token")
     a = p.parse_args(argv)
@@ -948,10 +998,10 @@ def _main(argv=None) -> int:
             if os.path.commonpath([u, s_]) == u:
                 p.error("--sali must be outside the output directory")
         return _main_estendi(p, a)
-    if a.sali_precedenti is not None:
-        p.error("--sali-precedenti only with --estendi")
     if a.versione is None:
         a.versione = 2
+    if a.sali_precedenti is not None and (a.versione, a.payload) != (2, "riservato"):
+        p.error("--sali-precedenti only with --estendi or with --versione 2 --payload riservato")
     if a.versione == 1 and (a.revocata or a.sali or any(getattr(a, "validita_" + r) for r in RUOLI)):
         p.error("--validita-*, --revocata and --sali exist only with --versione 2")
     if a.versione == 2 and (a.sali is None) != (a.payload != "riservato"):
@@ -969,9 +1019,11 @@ def _main(argv=None) -> int:
             def nuovo():
                 if a.alg == ALG_COMPOSITA:
                     return firmatario_composita(composite.genera())
-                if a.alg == ALG_MLDSA65:
-                    _serve_mldsa()
-                    return firmatario_mldsa65(mldsa.MLDSA65PrivateKey.generate())
+                if a.alg in MLDSA:
+                    _serve_mldsa(a.alg)
+                    return firmatario_mldsa(MLDSA[a.alg][0].generate())
+                if a.alg == ALG_ESP384:
+                    return firmatario_esp384(ec.generate_private_key(ec.SECP384R1()))
                 return firmatario_ed25519(ed25519.Ed25519PrivateKey.generate(), a.alg)
             issuer, ts, politica = nuovo(), nuovo(), nuovo()
         else:
@@ -991,7 +1043,8 @@ def _main(argv=None) -> int:
                     validita[ruolo] = (adesso, adesso + 365 * 86400)
                 else:
                     validita[ruolo] = _intervallo(testo)
-            opz = dict(versione=2, validita=validita, revocate=list(a.revocata), adesso=adesso)
+            opz = dict(versione=2, validita=validita, revocate=list(a.revocata), adesso=adesso,
+                       sali_gemella=None if a.sali_precedenti is None else leggi_sali(a.sali_precedenti))
         elif a.payload == "riservato":
             stampa("WARNING format 1: riservato is NOT confidential against predictable ledgers: "
                   "a guessed line is confirmed by its hash")

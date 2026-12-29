@@ -1,7 +1,8 @@
 # pq-scitt
 
 A small Python library and command line for **checking evidence logs offline** and exporting them as IETF SCITT
-Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA anchors):
+Transparent Statements, with post-quantum options (ML-DSA signatures, SLH-DSA anchors); it also verifies the SCITT
+statements and receipts of others:
 
 - `pq_scitt.strict_json`: a strict JSON reader. Duplicate member names, NaN/Infinity, numbers that overflow to
   infinity, a BOM, lone surrogates, invalid UTF-8 and nesting deeper than 128 are refused with a named reason.
@@ -19,8 +20,15 @@ Transparent Statements, with post-quantum options (ML-DSA-65 signatures, SLH-DSA
 - `pq_scitt.scitt.export`, `pq_scitt.scitt.verify`, `pq_scitt.scitt.cbor` (`pq-scitt export`, `pq-scitt verify`):
   export such a ledger as IETF SCITT Transparent Statements (COSE_Sign1, RFC 9943) with RFC 9162 Merkle inclusion
   proofs in the receipts (RFC 9942), and verify an export with a closed verifier. Algorithms: Ed25519 (-19, RFC 9864),
-  EdDSA (-8, interop mode; marked Deprecated in the IANA COSE Algorithms registry by RFC 9864), ML-DSA-65 (-49, RFC 9964) and, since 0.4.0, the composite ML-DSA-65 + ECDSA P-384 of RFC 10073 under the private-use number -65556 (`docs/COMPOSITE.md`). Profile 2 adds a signed issue time, key validity windows,
+  EdDSA (-8, interop mode; marked Deprecated in the IANA COSE Algorithms registry by RFC 9864), ML-DSA-65 (-49, RFC 9964); since 0.4.0 the composite ML-DSA-65 + ECDSA P-384 of RFC 10073 under the private-use
+  number -65556 (`docs/COMPOSITE.md`); since 0.6.0 ML-DSA-44 (-48), ML-DSA-87 (-50) and ECDSA P-384 (-51), and the check of
+  two exports of one ledger, one classical and one ML-DSA, as a pair (`--gemella`, `docs/PAIR.md`). Profile 2 adds a signed issue time, key validity windows,
   revoked key ids, per-entry salted commitments and RFC 9162 consistency proofs between two exports.
+- `pq_scitt.scitt.foreign` (`pq-scitt verify-statement`, since 0.6.0): verifies a Transparent Statement that another
+  implementation made: its receipts (RFC 9942 with RFC9162_SHA256, and those of the CCF ledger,
+  draft-ietf-scitt-receipts-ccf-profile-08), the signature of the issuer under a did:x509 or a key you give, the hash
+  envelope of RFC 9995. Offline, JSON answer; what was not checked is in the answer. Rules, limits and what was measured:
+  `docs/FOREIGN.md`.
 - `pq_scitt.scitt.timestamp` (`pq-scitt timestamp request | attach`, since 0.3.0): an RFC 3161 time-stamp token on an
   export (RFC 9921, "COSE, then timestamp"), so that the time of the signatures rests on a third party and not only on
   the signer; `renew-request | renew-attach` (since 0.4.0) add later tokens over the data and the earlier tokens
@@ -62,7 +70,8 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
   (dated 2026-12-21, released when the tag `v0.4.0` has its GitHub release): the composite signature and the renewal
   of the time-stamp; 0.5.0 (released when the tag `v0.5.0` has its GitHub release) changes which certification paths
   of a time-stamp token are accepted, refuses a signed checkpoint under an Ed25519 key of small order and closes the
-  command lines (an option given twice, without a value or by a prefix is exit 2).
+  command lines (an option given twice, without a value or by a prefix is exit 2); 0.6.0 (released when the tag `v0.6.0`
+  has its GitHub release) reads the statements and receipts of others and adds three signature algorithms and the pair.
 - **One maintainer** (Roberto Locatelli). No independent review outside the author's own process yet.
 - **Tests** of version 0.1.0, measured on 2026-11-08 on Linux x86-64 in clean virtual environments, against the **installed wheel**
   (dependencies from `requirements/ci.txt`): Python 3.10.22, 3.11.2, 3.12.15, 3.13.15 and 3.14.8, each 243 unittest
@@ -93,6 +102,8 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
 | Ed25519 against Wycheproof `ed25519_test.json` (210 cases) | 117/117 valid accepted, 64/64 invalid refused, 29/29 «acceptable» (small- or mixed-order keys) refused by the key check; the `cryptography` library alone accepts those 29 | `python -m unittest test_wycheproof_ed25519` |
 | RFC 9162 Merkle tree roots for 1 to 8 leaves, transparency-dev/merkle vectors | equal | `python -m unittest test_scitt.TestRoundTrip.test_vettori_rfc6962` |
 | Certification paths of a time-stamp token against x509-limbo, 9810 cases (2026-12-24; the 42 MB suite is not in the repository, the CI job `limbo` downloads it) | 28 cases use inputs this verifier does not have (CRL, a depth asked by the caller); 8838 of the other 9782 answered as x509-limbo expects; the other 944 are listed by kind, with the reason, in `tests/test_limbo.py` | `PQ_LIMBO=limbo.json python -m unittest test_limbo` |
+| Statements of others (2026-12-29): microsoft/scitt-ccf-ledger, 2 good and 5 altered; scitt-cose v1, 2 good and 3 bad | the 4 good PASS, the 8 others refused | `python -m unittest test_foreign` |
+| did:x509 test vectors of microsoft/did-x509, 227 cases (2026-12-29; the CI job `foreign` downloads them) | the 120 invalid refused; of the 107 valid 19 accepted and 88 refused (84 with Fulcio predicates, `san:othername` or their certificates, which are not read; the others in `docs/FOREIGN.md`) | `PQ_DIDX509=test-vectors.json python -m unittest test_foreign` |
 | AWS SigV4 signing key, AWS's published test vector | equal | `python -m unittest test_kms_http` |
 
   Only two ACVP vectors and one parameter set are in the repository: this is a check of the signing interface, not
@@ -179,6 +190,29 @@ altered, with no network.
 With a token, a key revoked today does not void what it signed before: `--revocata KID@2026-12-01T00:00:00Z` accepts an
 export stamped before that second and refuses one stamped later, whatever time its signer wrote in it.
 
+## A statement made by others
+
+```sh
+curl -o keys.cbor "https://$LEDGER/.well-known/scitt-keys"      # the keys of the log: check where they come from
+pq-scitt verify-statement statement.cose --ts-keys keys.cbor --issuer "$DID"
+```
+
+`$DID` is the did:x509 you expect as issuer; `--issuer-keys FILE` takes its keys instead, and `--receipt-only` leaves the
+issuer out and says so in the verdict. On 2026-12-29 a statement registered in Microsoft's ledger `esrp-cts-cp.confidential-ledger.azure.com`, taken from the tests of
+microsoft/scitt-ccf-ledger, gives `PASS` with the keys kept beside it.
+
+## Two signatures, two registered algorithms
+
+```sh
+pq-scitt export ledger.jsonl a --nome demo --payload chiaro --effimere --alg -51
+pq-scitt export ledger.jsonl b --nome demo --payload chiaro --effimere --alg -50
+pq-scitt verify a --alg -51 --ts-pub "$TS_A" --politica-pub "$POL_A" \
+    --gemella b --gemella-alg -50 --gemella-ts-pub "$TS_B" --gemella-politica-pub "$POL_B"
+```
+
+Both exports must verify and hold the same lines. An export does not say that it has a twin: ask for the pair
+(`docs/PAIR.md`, rule 4).
+
 ## What it does not do
 
 - It is not a transparency log service: no server, no API for third-party submissions, no witnesses, no gossip. The
@@ -235,7 +269,7 @@ cd tests
 python -m unittest test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http \
     test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field \
     test_anchor_keytool test_check_tree_newline test_timestamp test_scitt_cose test_composite \
-    test_command_line
+    test_command_line test_foreign test_pair
 python test_verify_ledger.py
 cd .. && python check_tree.py   # the repository holds only the files listed in FILE_LIST.tsv
 python check_tree.py --update    # after changing or adding files: rewrites FILE_LIST.tsv, then runs the checks
@@ -249,7 +283,7 @@ These projects run transparency logs or ledgers as services. This library does n
 |---|---|---|
 | [Sigstore Rekor v2 (rekor-tiles)](https://github.com/sigstore/rekor-tiles) | "Sigstore's signature transparency log", redesigned on a tile-backed transparency log | Rekor is a public log you submit signatures to. This library checks your own ledger and exports it; it does not submit to Rekor. |
 | [Tessera](https://github.com/transparency-dev/tessera) | "Go library for building tile-based transparency logs" ([C2SP tlog-tiles](https://c2sp.org/tlog-tiles)) | Tessera builds and serves logs. The Merkle tree hash here is the RFC 9162 one, which tlog-tiles takes from RFC 6962 (the tests check the roots for 1 to 8 leaves against transparency-dev/merkle vectors); this library does not read or write the tlog-tiles format. |
-| [CCF](https://github.com/microsoft/CCF) and [scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger) | "framework for building … secure, highly available … applications"; a SCITT ledger application on CCF that "targets AMD SEV-SNP" | scitt-ccf-ledger is a service that accepts signed claims submitted by others and returns receipts, on a CCF network (Confidential Consortium Framework). Here one party exports its own ledger; there is no service, consortium, replication or TEE. |
+| [CCF](https://github.com/microsoft/CCF) and [scitt-ccf-ledger](https://github.com/microsoft/scitt-ccf-ledger) | "framework for building … secure, highly available … applications"; a SCITT ledger application on CCF that "targets AMD SEV-SNP" | scitt-ccf-ledger is a service that accepts signed claims submitted by others and returns receipts, on a CCF network (Confidential Consortium Framework). Here one party exports its own ledger; there is no service, consortium, replication or TEE. Since 0.6.0 `pq-scitt verify-statement` reads the statements and receipts of such a ledger. |
 
 Sources read on 2026-11-08: the README of each repository linked above.
 

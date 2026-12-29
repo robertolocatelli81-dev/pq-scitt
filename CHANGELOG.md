@@ -1,7 +1,27 @@
 # Changelog
 
-## Unreleased
+## Unreleased (0.6.0): statements and receipts of others, ML-DSA-44 and -87, two registered signatures on one ledger
 
+Exports made by 0.5.0 verify as before, and what `pq-scitt verify` accepted or refused has not changed, except the three new
+values of `--alg`. The composite signature keeps its private-use number.
+
+- New command `pq-scitt verify-statement`: verifies a Transparent Statement made by another implementation, offline, with
+  keys you give. Receipts of RFC 9942 (RFC9162_SHA256) and of the CCF ledger (draft-ietf-scitt-receipts-ccf-profile-08);
+  issuer by did:x509 (version 0; `subject`, `san` and `eku`) with its whole certificate chain, by a key, or left out with the
+  verdict `RECEIPT_ONLY`; ECDSA, RSA-PSS, Ed25519 and ML-DSA; hash envelope of RFC 9995. A receipt that cannot be judged is
+  in the answer as `not_checked`, one that is wrong refuses the statement. Not checked: certificate revocation; Fulcio
+  predicates are refused. Rules and measurements: `docs/FOREIGN.md`. 0.5.0 has no way to read these files. Tests:
+  `tests/test_foreign.py`, with files of microsoft/scitt-ccf-ledger and scitt-cose (`NOTICE`) and the 227 did:x509 vectors,
+  which the CI job `foreign` downloads.
+- `pq-scitt export` and `verify`: ML-DSA-44 (-48), ML-DSA-87 (-50) and ECDSA P-384 with SHA-384 (-51, ESP384, with low `s`:
+  `firma_ecdsa_s_alta`), table version 2 of `docs/COMPOSITE.md`. Keys from `file:` or `--effimere`, not from a KMS or HSM.
+  0.5.0 refuses these numbers.
+- `pq-scitt verify --gemella`: two exports of one ledger, one under a classical algorithm and one under ML-DSA, both with
+  numbers of the IANA registry, accepted only when both verify and hold the same lines (`gemella_diversa`). Rules, limits
+  and what ETSI TS 119 312 V2.2.1 recommends: `docs/PAIR.md`. `export --sali-precedenti` without `--estendi` takes the
+  salts of the twin (0.5.0: usage error). Tests: `tests/test_pair.py`.
+- `docs/COMPOSITE.md` cites ETSI TS 119 312 V2.2.1 (December 2026) in place of V2.1.1.
+- `SOURCES.json`: did-x509 and the files taken from scitt-ccf-ledger are watched too.
 - CI: on macOS Python 3.10 and 3.14, on Arm (`macos-latest`; `macos-15` stays for liboqs) and on Intel, no longer the versions between
   them; the author runs 3.10 to 3.14 on a Mac before a release. Linux and Windows are unchanged.
 

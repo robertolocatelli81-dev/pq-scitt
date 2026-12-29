@@ -15,12 +15,13 @@ from unittest import mock
 from pq_scitt import kms
 from pq_scitt.anchors import keytool
 from pq_scitt.ledger import standalone, verify as ledger_verify
-from pq_scitt.scitt import export, timestamp, verify as scitt_verify
+from pq_scitt.scitt import export, foreign, timestamp, verify as scitt_verify
 
-COMMANDS = {"export": export._main, "verify": scitt_verify._main, "timestamp": timestamp._main, "kms": kms.main,
+COMMANDS = {"export": export._main, "verify": scitt_verify._main,
+            "verify-statement": foreign._main, "timestamp": timestamp._main, "kms": kms.main,
             "verify-ledger": ledger_verify.main, "verify-ledger-standalone": standalone.main, "anchor": keytool.main}
 # options with a value, with those of the subcommands: one added without this table is seen
-OPTIONS = {"export": 18, "verify": 8, "timestamp": 6, "kms": 3, "verify-ledger": 10, "verify-ledger-standalone": 7,
+OPTIONS = {"export": 18, "verify": 12, "verify-statement": 7, "timestamp": 6, "kms": 3, "verify-ledger": 10, "verify-ledger-standalone": 7,
            "anchor": 6}
 EXAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples", "ledger.jsonl")
 

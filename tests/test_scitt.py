@@ -1313,7 +1313,7 @@ class TestChiaviPersistenti(unittest.TestCase):
                 ("file:" + _chiave_file(self.d, "grande", b"0" * (64 * 1024 + 1)), -19, "64 KiB"),
                 ("file:" + self.d, -19, "regular"), ("file:" + os.path.join(self.d, "manca"), -19, "cannot be opened"),
                 ("file:", -19, "scheme"), ("file", -19, "scheme"), ("http://x", -19, "scheme"),
-                ("ftp:x", -19, "scheme"), (5, -19, "string"), ("file:" + buono, 7, "allowed alg: -19, -8, -49"),
+                ("ftp:x", -19, "scheme"), (5, -19, "string"), ("file:" + buono, 7, "allowed alg: -19, -8, -49, -65556, -48, -50, -51"),
                 ("file:" + _chiave_file(self.d, "limite", b"0" * (64 * 1024)), -19, "allowed formats")]   # 64 KiB: read
         link = os.path.join(self.d, "link")
         _link(self, buono, link)
@@ -1440,7 +1440,8 @@ class TestCLIExport(unittest.TestCase):
         esporta = [self.reg, u, "--nome", "r", "--versione", "1", "--payload", "riservato", "--alg", "-49"]
         self.assertEqual(sx._main(esporta + ["--effimere"]), 0)
         no = UnsupportedAlgorithm("ML-DSA-65 is not supported by this backend.")
-        with mock.patch.object(mldsa, "MLDSA65PrivateKey") as s, mock.patch.object(mldsa, "MLDSA65PublicKey") as p:
+        s, p = mock.Mock(), mock.Mock()
+        with mock.patch.dict(sx.MLDSA, {-49: (s, p)}):
             s.from_seed_bytes.side_effect = s.generate.side_effect = p.from_public_bytes.side_effect = no
             b = io.StringIO()
             with contextlib.redirect_stdout(b):
@@ -1449,7 +1450,7 @@ class TestCLIExport(unittest.TestCase):
             self.assertIn("mldsa_non_disponibile", sv.MOTIVI)
             esporta[1] = w
             self.assertNotEqual(sx._main(esporta + ["--effimere"]), 0)
-            with self.assertRaisesRegex(sx.ExportError, "no ML-DSA-65"):
+            with self.assertRaisesRegex(sx.ExportError, "no ML-DSA"):
                 sx.carica_firmatario("file:x", -49)
         self.assertFalse(os.path.exists(w))
 
