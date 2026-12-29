@@ -529,7 +529,7 @@ class TestDidX509(unittest.TestCase):
     def test_predicates(self):
         c = Catena(san=[x509.DNSName("a.example"), x509.RFC822Name("a@example.com"), x509.UniformResourceIdentifier("https://a.example/x")])
         for p, buono in (("::subject:CN:Leaf", 1), ("::subject:CN:Leaf:O:Acme%3A%201", 1), ("::subject:2.5.4.3:Leaf", 0),
-                         ("::subject:CN:leaf", 0), ("::subject:CN:Leaf:CN:Leaf", 0), ("::subject:CN", 0), ("::subject:XX:Leaf", 0),
+                         ("::subject:CN:leaf", 0), ("::subject:CN:Leaf:O:x", 0), ("::subject:CN:Leaf:CN:Leaf", 0), ("::subject:CN", 0), ("::subject:XX:Leaf", 0),
                          ("::san:dns:a.example", 1), ("::san:email:a%40example.com", 1), ("::san:uri:https%3A%2F%2Fa.example%2Fx", 1),
                          ("::san:dns:b.example", 0), ("::san:uri:a.example", 0), ("::san:othername:1.2:x", 0), ("::san:dns", 0),
                          ("::eku:1.3.6.1.5.5.7.3.3", 1), ("::eku:1.3.6.1.5.5.7.3.1", 0), ("::eku:x", 0), ("", 0), ("::", 0),
@@ -578,9 +578,14 @@ class TestDidX509(unittest.TestCase):
                          ("fulcio:source-repository-visibility-at-signing:a%2F", 0), ("fulcio:deployment-environment:x", 0),
                          ("san:othername:" + arco + "7:al%21x", 1), ("san:othername:" + arco + "7:al", 0), ("san:othername:al%21x", 0),
                          ("san:dns:" + arco + "7:al%21x", 0), ("san:othername:" + arco + "07:al%21x", 0), ("san:dns:a.example", 1),
+                         ("san:othername:" + arco + "7:al%21x:x", 0), ("fulcio:othername:" + arco + "7:al%21x", 0),
+                         ("fulcio-san:issuer:https%3A%2F%2Fnew.example", 0),
                          ("fulcio:issuer:https%3A%2F%2Fnew.example::fulcio-issuer:old.example", 1),
                          ("fulcio:issuer:https%3A%2F%2Fnew.example::fulcio-issuer:new.example", 0)):
             self.assertEqual(c.esito(c.did("::" + p)), "PASS" if buono else "did_x509_invalid", p)
+        porta = Catena(estensioni=[(arco + "1", b"https://a.example:8", False)])
+        for p, buono in (("a.example%3A8", 1), ("a.example:8", 0)):
+            self.assertEqual(porta.esito(porta.did("::fulcio-issuer:" + p)), "PASS" if buono else "did_x509_invalid", p)
         senza = Catena()
         for p in ("fulcio-issuer:x", "fulcio:issuer:x"):
             self.assertEqual(senza.esito(senza.did("::" + p)), "did_x509_invalid")
