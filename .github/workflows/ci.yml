@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]   # macOS is the job test-macos below: the same steps, at most 4 at a time
+        os: [ubuntu-24.04, windows-2025]   # macOS is the job test-macos below: the same steps
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         slh: ["with", "without"]
         include:   # Linux and Windows on Arm
@@ -195,22 +195,17 @@ jobs:
           python -B test_verify_ledger.py
 
   test-macos:
-    # the steps of `test` on macOS. GitHub runs at most 5 macOS jobs at a time for the account and cancels jobs that wait
-    # too long for a runner: 4 here plus 1 of liboqs-macos
+    # the steps of `test` on macOS, with the oldest and the newest Python; the author runs all five on a Mac before a release.
+    # GitHub runs at most 5 macOS jobs at a time for the account and cancels jobs that wait too long for a runner: 4 here plus
+    # 1 of liboqs-macos
     name: test (${{ matrix.os }}, ${{ matrix.python }}, slh ${{ matrix.slh }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
-        os: [macos-15]
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-        slh: ["with", "without"]
         include:   # macOS on Intel (x86-64, cryptography built from source), the newest macOS on Arm
           - {os: macos-15-intel, python: "3.10", slh: "with"}
-          - {os: macos-15-intel, python: "3.14", slh: "without"}
-          - {os: macos-26-intel, python: "3.10", slh: "without"}
           - {os: macos-26-intel, python: "3.14", slh: "with"}
           - {os: macos-latest, python: "3.10", slh: "without"}
           - {os: macos-latest, python: "3.14", slh: "with"}

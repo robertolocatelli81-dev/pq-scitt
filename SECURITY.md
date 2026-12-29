@@ -13,10 +13,10 @@ There is no bug bounty.
 
 Supported versions: the latest release (see `CHANGELOG.md`) and the latest commit of the default branch.
 
-Platforms the CI tests on every push (`.github/workflows/ci.yml`): Linux (`ubuntu-24.04`), macOS on Arm (`macos-15`) and
-Windows (`windows-2025`) with Python 3.10 to 3.14, each with and without `slh-dsa`; macOS on Intel (`macos-15-intel`,
-`macos-26-intel`), the newest macOS on Arm (`macos-latest`) and Linux on Arm (`ubuntu-24.04-arm`) with Python 3.10 and
-3.14, Windows on Arm (`windows-11-arm`) with Python 3.11 and 3.14; all with real SoftHSM2 and OpenBao backends. The liboqs
+Platforms the CI tests on every push (`.github/workflows/ci.yml`): Linux (`ubuntu-24.04`) and Windows (`windows-2025`)
+with Python 3.10 to 3.14, each with and without `slh-dsa`; macOS on Arm (`macos-latest`) and Linux on Arm
+(`ubuntu-24.04-arm`) with Python 3.10 and 3.14, macOS on Intel with 3.10 (`macos-15-intel`) and 3.14 (`macos-26-intel`; the
+author runs 3.10 to 3.14 on a Mac on Arm before a release), Windows on Arm (`windows-11-arm`) with Python 3.11 and 3.14; all with real SoftHSM2 and OpenBao backends. The liboqs
 backend of the SLH-DSA anchors is tested with liboqs 0.17.0 on `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`,
 `windows-11-arm`, `macos-15` and `macos-15-intel` with Python 3.14, and on `ubuntu-24.04` with Python 3.10 too. Other
 systems are not tested.

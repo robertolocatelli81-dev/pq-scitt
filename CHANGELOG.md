@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- CI: on macOS Python 3.10 and 3.14, on Arm (`macos-latest`; `macos-15` stays for liboqs) and on Intel, no longer the versions between
+  them; the author runs 3.10 to 3.14 on a Mac before a release. Linux and Windows are unchanged.
+
 ## 0.5.0 (2026-12-27): the certification path of a time-stamp token, closed command lines, omega-nucleo-comune 0.10.0
 
 Some tokens that 0.4.0 accepted are refused, and some that it refused are accepted. Rules: `docs/TIMESTAMP.md`, 6a and 6b.
