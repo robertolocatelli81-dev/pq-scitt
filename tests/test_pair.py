@@ -253,10 +253,11 @@ class TestPair(Base):
                 except SystemExit as e:
                     return e.code, out.getvalue()
 
-        def pubbliche(c, prefisso="--"):
+        def pubbliche(c, opzioni=("--ts-pub", "--politica-pub")):
             with open(os.path.join(c, "manifest.json"), encoding="utf-8") as f:
                 m = json.load(f)["chiavi_pubbliche_da_confrontare_fuori_banda"]
-            return [prefisso + "ts-pub", m["ts"][1], prefisso + ("politica-pub" if prefisso == "--" else "policy-pub"), m["politica"][1]]
+            return [opzioni[0], m["ts"][1], opzioni[1], m["politica"][1]]
+        gemelle = ("--twin-ts-pub", "--twin-policy-pub")
         a, b, c = (os.path.join(self.d, x) for x in "abc")
         base = ["--nome", "r", "--payload", "riservato", "--effimere"]
         self.assertEqual(di(sx._main, reg, a, *base, "--sali", s1, "--alg", "-51")[0], 0)
@@ -267,13 +268,13 @@ class TestPair(Base):
         for extra in (["--payload", "chiaro"], ["--payload", "riservato", "--versione", "1"]):
             self.assertEqual(di(sx._main, reg, c, "--nome", "r", "--effimere", "--sali-precedenti", s1, *extra)[0], 2)
         una = [a, "--alg", "-51", *pubbliche(a)]
-        twin = ["--twin", b, "--twin-alg", "-50", *pubbliche(b, "--twin-")]
+        twin = ["--twin", b, "--twin-alg", "-50", *pubbliche(b, gemelle)]
         self.assertEqual(di(sv._main, *una)[0], 0)
         rc, detto = di(sv._main, *una, *twin, "--registro", reg, "--sali", s1)
         self.assertEqual(rc, 0, detto)
         self.assertIn("; twin under alg -50, the same lines, root ", detto)
         self.assertNotIn("twin", di(sv._main, *una)[1])
-        rovescio = [b, "--alg", "-50", *pubbliche(b), "--twin", a, "--twin-alg", "-51", *pubbliche(a, "--twin-")]
+        rovescio = [b, "--alg", "-50", *pubbliche(b), "--twin", a, "--twin-alg", "-51", *pubbliche(a, gemelle)]
         self.assertEqual(di(sv._main, *rovescio)[0], 0)
         self.assertEqual(di(sv._main, *una, "--twin", a, *twin[2:])[0], 1)
         for n in range(0, 8, 2):                                   # three of the four options

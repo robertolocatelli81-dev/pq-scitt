@@ -172,7 +172,7 @@ Some tokens that 0.4.0 accepted are refused, and some that it refused are accept
   `else` that took it for ML-DSA-65 (no such algorithm existed: nothing changes for the exports of 0.3.0).
 - Tests: `tests/test_composite.py`.
 
-## 0.3.1 (2026-12-12): ML-DSA missing from `cryptography` is a refusal, CI on Arm, interoperability test
+## 0.3.1 (never released, written on 2026-12-12): ML-DSA missing from `cryptography` is a refusal, CI on Arm, interoperability test
 
 - README: `pip install pq-scitt` (on PyPI since 0.3.0).
 - With a `cryptography` that has the `mldsa` module and not the algorithm (measured with the Linux wheel of 47.0.0, older

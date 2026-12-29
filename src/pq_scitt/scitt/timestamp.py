@@ -818,7 +818,7 @@ def _main(argv=None) -> int:
     q.add_argument("risposta", metavar="reply", help="the TSA's reply (TimeStampResp, DER)")
     q.add_argument("uscita", metavar="output", help="NEW folder")
     q.add_argument("--tsa-ca", required=True, metavar="PEM", help="trust anchors of the TSA")   # classe-ok: C19 leggi_radici reads it first (exit 2)
-    q.add_argument("--alg", type=int, required=True, choices=sx.ALG_AMMESSI)
+    q.add_argument("--alg", type=int, required=True, choices=sx.ALG_AMMESSI)   # classe-ok: C173 the choices close the list
     q.add_argument("--ts-pub", required=True)
     q.add_argument("--politica-pub", required=True)
     q = s.add_parser("renew-request", help="write the request for the next link of the renewal (%s)" % RINNOVO)

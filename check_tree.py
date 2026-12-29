@@ -57,6 +57,8 @@ REGOLE = [  # split in two pieces so that this file does not match itself
 
 
 def sha256(p):
+    if not os.path.isfile(p):      # a link to a FIFO or a device would never end
+        raise SystemExit("%s: not a regular file" % p)
     with open(p, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
 

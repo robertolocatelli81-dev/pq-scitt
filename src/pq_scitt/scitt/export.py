@@ -960,7 +960,7 @@ def _main(argv=None) -> int:
     p.add_argument("--formato", choices=tuple(CTY_DI_FORMATO), default="ops")
     p.add_argument("--payload", choices=MODI_PAYLOAD, required=True,
                    help="chiaro = the whole line; riservato = only idx, prev_hash, self_hash")
-    p.add_argument("--alg", type=int, choices=ALG_AMMESSI, default=ALG_ED25519,
+    p.add_argument("--alg", type=int, choices=ALG_AMMESSI, default=ALG_ED25519,   # classe-ok: C173 the choices close the list
                    help="-19 Ed25519 (default), -8 EdDSA, -51 ECDSA P-384, -48, -49, -50 ML-DSA-44, -65, -87, %d "
                    "ML-DSA-65 + ECDSA P-384 composite (docs/COMPOSITE.md). -19, -8 and -51 are quantum-vulnerable: NIST IR 8547 deprecates them after 2030"
                    % ALG_COMPOSITA)
@@ -970,7 +970,7 @@ def _main(argv=None) -> int:
     p.add_argument("--chiave-ts")
     p.add_argument("--chiave-politica")
     p.add_argument("--effimere", action="store_true", help="new keys at every export, never saved")
-    p.add_argument("--versione", type=int, choices=VERSIONI,
+    p.add_argument("--versione", type=int, choices=VERSIONI,   # classe-ok: C173 the choices close the list
                    help="2 (default): iat, validity and revoked kids; riservato with a salt per line. 1: old format")
     for ruolo in RUOLI:
         p.add_argument("--validita-" + ruolo, metavar="FROM/TO",

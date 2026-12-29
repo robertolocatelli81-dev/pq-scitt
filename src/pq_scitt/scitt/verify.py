@@ -747,7 +747,7 @@ def _main(argv=None) -> int:
     p = Parser(prog="pq-scitt verify",
                description="Verify an omega-scitt/1 or /2 folder (export of pq-scitt export).")
     p.add_argument("cartella", metavar="folder")
-    p.add_argument("--alg", type=int, required=True, choices=sx.ALG_AMMESSI)
+    p.add_argument("--alg", type=int, required=True, choices=sx.ALG_AMMESSI)   # classe-ok: C173 the choices close the list
     p.add_argument("--ts-pub", required=True)
     p.add_argument("--politica-pub", required=True)
     p.add_argument("--revocata", action="append", default=[], metavar="KID[@TIME]",
