@@ -624,7 +624,7 @@ def _giorno(y, m, d, secondi=0):
 
 
 ULTIMO_2048 = _giorno(2028, 12, 31, GIORNO - 1)     # the last second on which RSA of 2048 bits is admitted
-PRIMO_SENZA = _giorno(2029, 1, 1)                    # registry.KEY_SIZES of omega-nucleo-comune 0.10.0
+PRIMO_SENZA = _giorno(2029, 1, 1)                    # registry.KEY_SIZES of omega-nucleo-comune 0.11.0
 
 
 class TestKeyDays(Base):
@@ -967,7 +967,7 @@ class TestPath(Base):
             yield posto, self.esito(T.certificato("tsa", inter, chiave=chiave if posto == "signer" else None), [inter], ca)
 
     def test_rsa_keys_anyone_signs_under(self):
-        """omega-nucleo-comune 0.10.0, reason rsa_key: the private exponent of these keys is computed here from the
+        """omega-nucleo-comune 0.11.0, reason rsa_key: the private exponent of these keys is computed here from the
         public key alone, and the signatures they make verify"""
         p = 2 ** 1279 - 1                                                                    # a Mersenne prime too
         for nome, n, ordine in (("a prime", self.M, self.M - 1), ("a small factor", 3 * self.M, 2 * (self.M - 1)),

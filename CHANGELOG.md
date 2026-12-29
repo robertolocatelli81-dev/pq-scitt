@@ -3,7 +3,7 @@
 ## Unreleased (0.6.0): statements and receipts of others, ML-DSA-44 and -87, two registered signatures on one ledger
 
 Exports made by 0.5.0 verify as before, and what `pq-scitt verify` accepted or refused has not changed, except the three new
-values of `--alg` and the time-stamp tokens of the first entry below. The composite signature keeps its private-use number.
+values of `--alg` and the time-stamp tokens of the first three entries below. The composite signature keeps its private-use number.
 
 - Security: a time-stamp token whose signing-certificate attribute named, after the signer's certificate, a certificate
   that is not in the token's certification path was accepted by `pq-scitt verify --tsa-ca` and `pq-scitt timestamp`
@@ -23,6 +23,9 @@ values of `--alg` and the time-stamp tokens of the first entry below. The compos
   accepted a token whose signer's id held other names, also false ones, beside the right one; now it is refused,
   `marca_fuori_forma`. A name that differs only in case or white space is the same name (RFC 5280 §7.1); 0.5.0
   refused it.
+- The reason of a refusal changes for a signing-certificate attribute that is out of its form: some forms that were
+  `marca_fuori_forma` are `marca_non_valida` (an id with a member too many), and some the reverse (an id with the hash
+  algorithm and no hash, an issuerSerial without a name). Each was refused and is refused.
 - A time-stamp token whose qcStatements extension is critical (ETSI EN 319 422) is accepted; 0.5.0 refused every critical
   extension of the token.
 - Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.11.0 (commit 73cda44), copied by its `nucleo_sync.py`.
