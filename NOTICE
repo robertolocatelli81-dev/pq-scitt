@@ -80,7 +80,7 @@ Test vectors in tests/ come from third parties and keep their own terms:
   38405b992d4e5e0de173a42a193c342a84db3cf6, test-vectors.json, MIT) are not in this repository: the CI downloads them at that
   commit and checks their sha256.
 - src/pq_scitt/_nucleo/: omega-nucleo-comune v0.11.0 (github.com/robertolocatelli81-dev/omega-nucleo-comune, commit
-  3cd74fb, same author), Apache License 2.0, copied unmodified by its nucleo_sync.py with NUCLEO_MANIFEST.json (the
+  54c9b0f, same author), Apache License 2.0, copied unmodified by its nucleo_sync.py with NUCLEO_MANIFEST.json (the
   sha256 of each file); its LICENSE and NOTICE are in that folder. Used by pq_scitt/kms.py (which_absolute, 0.1.2),
   pq_scitt/anchors/keytool.py (create_private, create_exclusive, 0.2.0), pq_scitt/ed25519_keys.py (ed25519_order,
   0.4.0: the module that was pq_scitt/ed25519_order.py, which the core took from here in its 0.7.0) and
