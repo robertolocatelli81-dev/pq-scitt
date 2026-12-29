@@ -93,7 +93,8 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    It is rule 10 of "A check by openssl" of omega-nucleo-comune 0.11.0 (`pq_scitt/_nucleo/rfc3161.py`, `token_problem`),
    the same code in every work that uses it. The path is looked for among the certificates the token names: when the
    token or `--tsa-ca` hold two certificates of one issuer, or an intermediate that is an anchor too, their order does
-   not count. The issuerSerial of an id holds one directoryName (RFC 5035 §4: «MUST contain only the issuer name from the
+   not count. What a token names above an anchor that is an intermediate is not used, and agrees when it is in the token
+   and each one signed the one below. The issuerSerial of an id holds one directoryName (RFC 5035 §4: «MUST contain only the issuer name from the
    certificate encoded in the directoryName choice»), compared as RFC 5280 §7.1 says; up to 0.5.0 the signer's could hold
    others beside it, and was compared by its bytes. At most 8 ids after the
    signer's in one attribute, a repeated one counted each time: a limit of this verifier, not of the RFC.

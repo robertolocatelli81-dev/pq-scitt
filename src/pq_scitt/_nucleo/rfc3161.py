@@ -212,7 +212,7 @@ def _limited(ids: Sequence[Tuple[str, List[List[Tuple[int, bytes]]]]], others: S
     return [c for c in others if all(any(_names(one, kind, c) for one in named) for kind, named in ids if len(named) > 1)]
 
 
-def _off_path(parts: _Token, anchors: Sequence[bytes], others: Sequence[bytes], stands: Stands) -> bool:
+def _off_path(parts: _Token, signer: bytes, anchors: Sequence[bytes], others: Sequence[bytes], stands: Stands) -> bool:
     """Rule 10, `named_certificate`: whether no path made of `anchors` and `others` agrees with the certificates named after
     the signer's. ValueError or IndexError: not read"""
     named = _essids(parts)
@@ -226,7 +226,7 @@ def _off_path(parts: _Token, anchors: Sequence[bytes], others: Sequence[bytes], 
             each += [certs] if certs not in each else []
     if not each:
         return False
-    hit = {c for certs in each for c in certs}
+    hit = dict.fromkeys(c for certs in each for c in certs)
     # a certificate not named with the subject of one that is (a cross-certificate, a root made again) is another way up,
     # and would hide that the named one is of a path
     subjects = {_subject(c) for c in hit}
@@ -234,11 +234,17 @@ def _off_path(parts: _Token, anchors: Sequence[bytes], others: Sequence[bytes], 
     below = [c for c in given if c in hit or _subject(c) not in subjects]
     below += [c for c in anchors if c in hit and c not in below]   # an anchor may also be in the middle of a longer path
 
-    def through_all(top: List[bytes]) -> bool:
+    def through_all(top: List[bytes], below: List[bytes]) -> bool:
         return stands(top, below) and not any(
             stands([c for c in top if c not in certs], [c for c in below if c not in certs]) for certs in each)
+
+    def beyond(top: bytes) -> bool:
+        """the path goes on above an anchor (or the signer, when it is one) up to `top`, which is named and no anchor"""
+        way = [c for c in [*below, *free] if c != top]
+        return through_all([top], way) and (signer in anchors or not stands([top], [c for c in way if c not in anchors]))
     # a named one that is not given takes nothing away, so the path still stands without it: refused
-    return not any(through_all(top) for top in [*([c] for c in anchors if c in hit), free] if top)
+    return not (any(through_all(top, below) for top in [*([c] for c in anchors if c in hit), free] if top)
+                or any(beyond(c) for c in hit if c not in anchors))
 
 
 def token_problem(token: bytes, signer: bytes, anchors: Sequence[bytes], others: Sequence[bytes],
@@ -253,7 +259,7 @@ def token_problem(token: bytes, signer: bytes, anchors: Sequence[bytes], others:
         parts = _read(token)
         why = _form_problem(token, parts)
         if why is None and (not all(_names(ids[0], kind, signer) for kind, ids in _essids(parts))
-                            or _off_path(parts, anchors, others, stands)):
+                            or _off_path(parts, signer, anchors, others, stands)):
             why = "named_certificate"
         return why
     except (ValueError, IndexError):
@@ -339,7 +345,7 @@ def token_check(anchors: Optional[bytes], *, env: Mapping[str, str], timeout: fl
             return NOT_ESTABLISHED, "key" if out else "path"
         try:
             tops, rest = ([c for _, c in _ders(pem)] for pem in (roots, below))
-            if _off_path(parts, tops, rest, lambda a, b: path(b"".join(map(_pem, a)), b"".join(map(_pem, b))) > 0):
+            if _off_path(parts, der, tops, rest, lambda a, b: path(b"".join(map(_pem, a)), b"".join(map(_pem, b))) > 0):
                 return NOT_ESTABLISHED, "signer_attributes"
         except (ValueError, IndexError):
             return NOT_ESTABLISHED, "signer_attributes"

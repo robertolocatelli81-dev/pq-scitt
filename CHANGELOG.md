@@ -25,7 +25,7 @@ values of `--alg` and the time-stamp tokens of the first entry below. The compos
   refused it.
 - A time-stamp token whose qcStatements extension is critical (ETSI EN 319 422) is accepted; 0.5.0 refused every critical
   extension of the token.
-- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.11.0 (commit 75eebba), copied by its `nucleo_sync.py`.
+- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.11.0 (commit 73cda44), copied by its `nucleo_sync.py`.
 
 - `pq-scitt verify-statement`, before its first release: the `iat` of a receipt that is not a time (a text, a negative
   number, null) or is a floating-point number, which RFC 8392 §2 admits, was read as no `iat`, and the certificates of

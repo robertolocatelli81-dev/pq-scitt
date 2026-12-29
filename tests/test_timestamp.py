@@ -339,7 +339,8 @@ class TestToken(Base):
                 ((i, croce), (i, croce), (r2,), ok), ((i, croce), (i, croce), (r, r2), ok), ((i, croce), (i, croce), (r,), no),
                 ((i,), (i, croce), (r, r2), ok), ((i,), (i, croce), (r2,), no), ((i, r), (i, croce), (r, r2), ok),
                 ((croce,), (i, croce), (r, r2), no), ((i,), (i,), (i, r), ok), ((i, r), (i,), (i, r), ok),
-                ((r,), (i,), (i, r), no), ((i, estraneo), (i, croce, estraneo), (r, r2), no)):
+                ((i, r), (i, r), (i,), ok), ((i, r), (i,), (i,), no), ((r,), (r,), (i,), ok),
+                ((i, estraneo), (i, estraneo), (i,), no), ((r,), (i,), (i, r), no), ((i, estraneo), (i, croce, estraneo), (r, r2), no)):
             for c in itertools.permutations(certi):
                 for a in itertools.permutations(ancore):
                     with self.subTest(len(certi), nominati=[x.serial_number for x in nominati]):
@@ -361,6 +362,10 @@ class TestToken(Base):
         for ancore in itertools.permutations((i, self.ca[1])):
             usati = tm._verifica(tok, lambda h: tm.impronta(self.FIRMA, h), list(ancore), None)[2]
             self.assertEqual([c.serial_number for c in usati], [c.serial_number for c in (t, self.ca[1], i)])
+        # the anchor is the intermediate and the token names the root above it: named, held, not used
+        tok = T.token(self.tst(), self.tsa, [i, self.ca[1]], ess=None, extra=[ess_attributo(*map(ess_id, (t, i, self.ca[1])))])
+        usati = tm._verifica(tok, lambda h: tm.impronta(self.FIRMA, h), [i], None)[2]
+        self.assertEqual([c.serial_number for c in usati], [t.serial_number, i.serial_number])
 
     def test_the_names_do_not_spend_the_keys_twice(self):
         """LAVORO_RSA is one for all the paths tried for one token: each key is tested once, whatever the token names."""

@@ -474,8 +474,8 @@ def _percorso(token: bytes, firmatario, certi, radici, quando: Fraction, giorno:
 
     def regge(cime, sotto) -> bool:
         try:
-            trovati.append(_catena(firmatario, [c for c in certi + radici if c.public_bytes(Encoding.DER) in sotto],
-                                   [c for c in radici if c.public_bytes(Encoding.DER) in cime], quando, giorno, memo))
+            trovati.append(_catena(firmatario, *([c for c in certi + radici if c.public_bytes(Encoding.DER) in x] for x in (sotto, cime)),
+                                   quando, giorno, memo))
         except MarcaError:   # classe-ok: C9 no path is the answer asked for
             return False
         return True
@@ -488,8 +488,13 @@ def _percorso(token: bytes, firmatario, certi, radici, quando: Fraction, giorno:
                                         "others that do not agree with the path",
                    "critical_extension": "TSTInfo: a critical extension that is not known",
                    "gen_time": "genTime is not in the form of RFC 3161"}[perche])
-    # the last path asked for: every certificate the token names is on it (without any one of them there is none)
-    return trovati[-1] if trovati else primo
+    if not trovati:
+        return primo
+    # the last path found: every certificate the token names is on it (without any one of them there is none). What is
+    # above its last anchor is named by the token and not used
+    while trovati[-1][0][1] not in radici:
+        trovati[-1].pop(0)
+    return trovati[-1]
 
 
 def _firma_tsa(firmatario, oid: str, hash_attributi: str, firma: bytes, dati: bytes) -> None:
