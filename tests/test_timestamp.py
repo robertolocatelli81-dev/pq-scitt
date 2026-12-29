@@ -232,6 +232,18 @@ def der_sha1(emittente, altro="1.2.840.10045.4.1", **kw):
     return k, x509.load_der_x509_certificate(T.seq(tbs, T.seq(sha1), T.tlv(3, b"\x00" + c.signature)))
 
 
+def ess_id(c, v=2, serie=None, hash_=None):
+    """An ESSCertIDv2 (v=1: ESSCertID) naming `c`, with issuerSerial."""
+    h = hash_ or hashlib.new("sha256" if v == 2 else "sha1", T.der(c)).digest()
+    return T.seq(T.tlv(4, h), T.seq(T.seq(T.tlv(0xA4, c.issuer.public_bytes())),
+                                    T.intero(c.serial_number if serie is None else serie)))
+
+
+def ess_attributo(*ids, v=2):
+    """The signed attribute signing-certificate-v2 (v=1: signing-certificate) with these ids."""
+    return T.seq(T.oid("1.2.840.113549.1.9.16.2.%d" % (47 if v == 2 else 12)), T.set_of(T.seq(T.seq(*ids))))
+
+
 class TestToken(Base):
     FIRMA = bytes(range(64))
 
@@ -256,6 +268,59 @@ class TestToken(Base):
         except tm.MarcaError as e:
             self.assertIn(e.motivo, sv.MOTIVI)
             return e.motivo
+
+    def test_certificates_named_after_the_signer_limit_the_path(self):
+        """RFC 5035 §4: «subsequent certificates limit the set of certificates that are used during validation». Up to
+        0.5.0 only the first id was read: a token naming a certificate outside its path was accepted, and
+        `openssl ts -verify` refuses it."""
+        cid, attr = ess_id, ess_attributo
+        ca2 = T.certificato("root 2", ca=True)
+        inter1 = T.certificato("intermediate 1", ca2, ca=True)
+        inter2 = T.certificato("intermediate 2", inter1, ca=True)
+        tsa2, radici2 = T.certificato("tsa 2", inter2), tm.carica_radici(T.pem(ca2[1]))
+        t, i, r = self.tsa[1], self.inter[1], self.ca[1]
+        estraneo = T.certificato("stranger", T.certificato("another root", ca=True))[1]
+        gemello = T.certificato("test intermediate", self.ca, ca=True, chiave=self.inter[0])[1]   # same name and key
+        lungo, ok, no = [inter2[1], inter1[1]], tm.Marca, "marca_non_valida"
+
+        def tok(*attributi, tsa=self.tsa, certi=(i,), **kw):
+            return T.token(self.tst(), tsa, list(certi), ess=None, extra=list(attributi), **kw)
+        casi = {
+            "the signer alone": (tok(attr(cid(t))), ok),
+            "the path": (tok(attr(cid(t), cid(i))), ok),
+            "the path and the anchor": (tok(attr(cid(t), cid(i), cid(r))), ok),
+            "the path, v1": (tok(attr(cid(t, 1), cid(i, 1), v=1)), ok),
+            "the path, by key id": (tok(attr(cid(t), cid(i)), ski=True), ok),
+            "the path without issuerSerial": (tok(attr(cid(t), T.seq(T.tlv(4, hashlib.sha256(T.der(i)).digest())))), ok),
+            "two issuers, both named, in any order": (tok(attr(cid(tsa2[1]), cid(inter1[1]), cid(inter2[1])), tsa=tsa2,
+                                                          certi=lungo), ok),
+            "both attributes, the path in both": (tok(attr(cid(t), cid(i)), attr(cid(t, 1), cid(i, 1), v=1)), ok),
+            "both attributes, the path in one": (tok(attr(cid(t), cid(i)), attr(cid(t, 1), v=1)), ok),
+            "a certificate more in the token, not named": (tok(attr(cid(t)), certi=(i, estraneo)), ok),
+            "a stranger": (tok(attr(cid(t), cid(estraneo))), no),
+            "a stranger, v1": (tok(attr(cid(t, 1), cid(estraneo, 1), v=1)), no),
+            "a stranger that the token holds": (tok(attr(cid(t), cid(estraneo)), certi=(i, estraneo)), no),
+            "the path and a stranger": (tok(attr(cid(t), cid(i), cid(estraneo))), no),
+            "the path and a stranger, by key id": (tok(attr(cid(t), cid(i), cid(estraneo)), ski=True), no),
+            "a stranger in the attribute v1 only": (tok(attr(cid(t), cid(i)), attr(cid(t, 1), cid(estraneo, 1), v=1)), no),
+            "another signer in the attribute v1": (tok(attr(cid(t)), attr(cid(estraneo, 1), v=1)), no),
+            "the signer twice": (tok(attr(cid(t), cid(t))), no),
+            "the issuer with another serial": (tok(attr(cid(t), cid(i, serie=i.serial_number + 1))), no),
+            "a hash of no certificate": (tok(attr(cid(t), cid(i, hash_=bytes(32)))), no),
+            "the twin of the issuer is named, the path has the issuer": (tok(attr(cid(t), cid(gemello))), no),
+            "the anchor alone, the issuer is not named": (tok(attr(cid(t), cid(r))), no),
+            "the first issuer alone of two": (tok(attr(cid(tsa2[1]), cid(inter2[1])), tsa=tsa2, certi=lungo), no),
+            "the second issuer alone of two": (tok(attr(cid(tsa2[1]), cid(inter1[1])), tsa=tsa2, certi=lungo), no),
+            "an id that is not a sequence": (tok(attr(cid(t), T.intero(5))), "marca_fuori_forma"),
+            "a matching id with a member more": (tok(attr(cid(t), T.seq(T.tlv(4, hashlib.sha256(T.der(i)).digest()), T.seq(
+                T.seq(T.tlv(0xA4, i.issuer.public_bytes())), T.intero(i.serial_number)), T.intero(5)))), "marca_fuori_forma"),
+        }
+        for nome_, (token_, atteso) in casi.items():
+            with self.subTest(nome_):
+                e = self.esito(token_, radici2 if "of two" in nome_ or "two issuers" in nome_ else None)
+                self.assertEqual(e if isinstance(atteso, str) else type(e), atteso)
+        # the twin named and the twin in the token: the path through it holds, the one through the issuer does not
+        self.assertIsInstance(self.esito(tok(attr(cid(t), cid(gemello)), certi=(gemello,))), ok)
 
     def test_good_tokens(self):
         i = [self.inter[1]]
@@ -1007,8 +1072,16 @@ class TestOpenssl(Base):
             with open(self.p(nome), "wb") as f:
                 f.write(T.pem(c[1]))
         tst = T.tstinfo(tm.impronta(firma, "sha512"), IAT, accuratezza=1)
+        t, i, estraneo = self.tsa[1], self.inter[1], T.certificato("stranger", T.certificato("another root", ca=True))[1]
+
+        def nomina(*certi, v=2):
+            return {"ess": None, "extra": [ess_attributo(*(ess_id(c, v) for c in certi), v=v)]}
         for nome, kw, atteso in (("good", {}, True), ("good, ESS v1", {"ess": "v1"}, True), ("signature", {"firma_xor": 1}, False),
-                                 ("digest", {"md": bytes(32)}, False), ("other signer in ESS", {"ess_di": self.ca[1]}, False)):
+                                 ("digest", {"md": bytes(32)}, False), ("other signer in ESS", {"ess_di": self.ca[1]}, False),
+                                 ("ESS names the path and the anchor", nomina(t, i, self.ca[1]), True),
+                                 ("ESS names a stranger", nomina(t, estraneo), False),
+                                 ("ESS v1 names a stranger", nomina(t, estraneo, v=1), False),
+                                 ("ESS names the path, the anchor and a stranger", nomina(t, i, self.ca[1], estraneo), False)):
             with self.subTest(nome):
                 tok = T.token(tst, self.tsa, [self.inter[1]], **kw)
                 with open(self.p("r"), "wb") as f:

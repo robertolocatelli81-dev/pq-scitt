@@ -1,4 +1,4 @@
-# Time-stamp of an export: rules (0.3.0; renewal 0.4.0; path 0.5.0)
+# Time-stamp of an export: rules (0.3.0; renewal 0.4.0; path 0.5.0; certificates named by the token 0.6.0)
 
 An export says when it was signed (`iat`) on the signer's word. With a time-stamp token of a third party (RFC 3161), put
 in the export as RFC 9921 says, the verifier knows a time at which the signatures already existed.
@@ -20,7 +20,7 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
 5. A token anywhere else (a statement, the receipt of another leaf) and `3161-ttc` (label 269, the token over the
    payload) are refused. A token over the payload says nothing about when the signature was made (RFC 9921 §5.1).
 6. The token: DER only; one signer; `message-digest` and `content-type` attributes; the ESS signing-certificate
-   attribute names the signer's certificate; signature RSA PKCS#1 v1.5 (2048 bits or more) or ECDSA on P-256, P-384 or
+   attribute names the signer's certificate, and what it names after it limits the path (rule 6c); signature RSA PKCS#1 v1.5 (2048 bits or more) or ECDSA on P-256, P-384 or
    P-521 with SHA-256, SHA-384 or SHA-512; the certificate has the critical extended key usage time-stamping and no
    other. Its certification path is the one of rule 6a, and every key of it is admitted by rule 6b. The certificates
    are read by the `cryptography` library, which admits some encodings that are not DER; the rest of the token is read
@@ -70,6 +70,22 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    | self-issued intermediate under a path length | counted | not counted |
    | issuer with an extKeyUsage without time-stamping | accepted | refused |
    | a certificate that can be reached by several branches | tried once, a valid path could be missed | every path within the bounds |
+
+   **6c, the certificates the token names** (0.6.0; up to 0.5.0 only the first was read). RFC 5035 §4, as RFC 2634
+   §5.4 before it: «The first certificate identified in the sequence of certificate identifiers MUST be the certificate
+   used to verify the signature», and «If more than one certificate is present, subsequent certificates limit the set of
+   certificates that are used during validation». Here: every id after the first names a certificate of the path of
+   rule 6a (by its hash and, when the id has one, by issuer and serial number), and every certificate of that path which
+   is not an anchor of `--tsa-ca` is named; the anchor may be named or not, the order is free. When both attributes are
+   there (`signing-certificate` and `signing-certificate-v2`) each one is read this way. Otherwise `marca_non_valida`.
+   A token of a TSA under your anchors that named a certificate outside its path was accepted up to 0.5.0, and
+   `openssl ts -verify` (3.0.22) refuses it: only the TSA can make one, since the attribute is signed. This rule
+   asks more than OpenSSL 3.0.22 in one point: a list that names some issuers of the path and not all of them is
+   accepted there and refused here. Measured on 2026-12-29 on the 1 249 distinct tokens of real TSAs found on one
+   machine: 301 that name more than one certificate (300 of Sectigo with three, one of ACCV with two), judged with the
+   anchors of a Debian 12 system store (ca-certificates 20250419~deb12u2), all verify with `openssl ts -verify`, with
+   0.5.0 and here. With the self-signed twin of a named cross-certificate as the only anchor such a token is refused,
+   here as by OpenSSL: the anchor to give is the one the named path ends in.
 
    **6b, the keys** (since 0.4.0 of every certificate of the path; 0.3.0 checked only the TSA's). RSA of 2048 bits or
    more, or ECDSA on P-256, P-384 or P-521, **and** admitted by rule 6 of "A check by openssl" of omega-nucleo-comune

@@ -465,29 +465,54 @@ def _singolo(attributi: dict, o: str, cosa: str) -> _Nodo:
     return v[0]
 
 
-def _ess(attributi: dict, firmatario) -> None:
-    """RFC 5816 / RFC 5035: the first certificate id names the signer's certificate."""
-    if OID_ESS_2 in attributi:
-        oid, nome = OID_ESS_2, "sha256"
-    else:
-        oid, nome = OID_ESS_1, "sha1"     # RFC 2634: the hash of ESSCertID is SHA-1 by definition
-    v = _seq(_singolo(attributi, oid, "signing-certificate"), "SigningCertificate", 1, 2)
-    ids = _di_tipo(v[0], 0x30, "ESSCertIDs").figli()
-    if not ids:
-        raise _forma("ESSCertIDs: empty")
-    f = _seq(ids[0], "ESSCertID", 1, 3)
+def _ess_nomina(nodo: _Nodo, oid: str, c: x509.Certificate) -> Optional[str]:
+    """None when this ESSCertID (RFC 2634 §5.4.1) or ESSCertIDv2 (RFC 5035 §4) names `c`, otherwise what differs."""
+    f = _seq(nodo, "ESSCertID", 1, 3)
+    nome = "sha256" if oid == OID_ESS_2 else "sha1"     # RFC 2634: the hash of ESSCertID is SHA-1 by definition
     if oid == OID_ESS_2 and f[0].tag == 0x30:
         nome = _hash(f.pop(0), "ESSCertIDv2")
-    if not f or _ottetti(f[0], "certHash") != hashlib.new(nome, firmatario.public_bytes(Encoding.DER)).digest():
-        raise _no("the signing-certificate attribute names another certificate")
+    if not f or _ottetti(f[0], "certHash") != hashlib.new(nome, c.public_bytes(Encoding.DER)).digest():
+        return "certificate"
     if len(f) > 2:
         raise _forma("ESSCertID: members")
     if len(f) == 2:
         s = _seq(f[1], "issuerSerial", 2, 2)
         nomi = _di_tipo(s[0], 0x30, "issuerSerial.issuer").figli()
-        if (not any(g.tag == 0xA4 and g.valore == firmatario.issuer.public_bytes() for g in nomi)
-                or _intero(s[1], "issuerSerial.serial") != firmatario.serial_number):
-            raise _no("the signing-certificate attribute names another issuer or serial")
+        if (not any(g.tag == 0xA4 and g.valore == c.issuer.public_bytes() for g in nomi)
+                or _intero(s[1], "issuerSerial.serial") != c.serial_number):
+            return "issuer or serial"
+    return None
+
+
+def _ess(attributi: dict, firmatario) -> list:
+    """RFC 5816 / RFC 5035: the first certificate id names the signer's certificate. → the ids after the first, as
+    (attribute, node): they limit the path (_ess_percorso). Both attributes, when both are there, are read."""
+    presenti = [o for o in (OID_ESS_2, OID_ESS_1) if o in attributi] or [OID_ESS_1]
+    altri = []
+    for oid in presenti:
+        v = _seq(_singolo(attributi, oid, "signing-certificate"), "SigningCertificate", 1, 2)
+        ids = _di_tipo(v[0], 0x30, "ESSCertIDs").figli()
+        if not ids:
+            raise _forma("ESSCertIDs: empty")
+        differisce = _ess_nomina(ids[0], oid, firmatario)
+        if differisce:
+            raise _no("the signing-certificate attribute names another " + differisce)
+        altri += [(oid, n) for n in ids[1:]]
+    return altri
+
+
+def _ess_percorso(altri: list, emittenti: list, ancore: set) -> None:
+    """RFC 5035 §4: «subsequent certificates limit the set of certificates that are used during validation». Each id
+    after the first names a certificate of the path, and each certificate of the path that is not an anchor is named
+    in each attribute that has such ids. An anchor is the verifier's choice: it may be named or not."""
+    for oid, n in altri:
+        if all(_ess_nomina(n, oid, e) for e in emittenti):
+            raise _no("the signing-certificate attribute names a certificate that is not in the path")
+    for oid in {o for o, _ in altri}:
+        for e in emittenti:
+            if e.public_bytes(Encoding.DER) not in ancore and all(_ess_nomina(n, o, e) for o, n in altri if o == oid):
+                raise _no("the signing-certificate attribute limits the path and does not name certificate %x of it"
+                          % e.serial_number)
 
 
 def _firma_tsa(firmatario, oid: str, hash_attributi: str, firma: bytes, dati: bytes) -> None:
@@ -589,7 +614,7 @@ def _verifica(token: bytes, impronta_di, radici, giorno: Optional[str]):
     if _ottetti(_singolo(attributi, OID_MESSAGE_DIGEST, "message-digest"), "message-digest") != \
             hashlib.new(h, tst).digest():
         raise _no("message-digest attribute: the token was changed")
-    _ess(attributi, firmatario)
+    altri = _ess(attributi, firmatario)
     oid_firma = _algoritmo(si[4], "signatureAlgorithm")
     _firma_tsa(firmatario, oid_firma, h, _ottetti(si[5], "signature"), b"\x31" + si[3].grezzo[1:])   # RFC 5652 §5.4
 
@@ -603,6 +628,7 @@ def _verifica(token: bytes, impronta_di, radici, giorno: Optional[str]):
                             or tsa[0].valore != firmatario.subject.public_bytes()):
         raise _no("TSTInfo.tsa is not the signer (RFC 3161 §2.4.2)")
     percorso = _catena(firmatario, certi, list(radici), quando, giorno)
+    _ess_percorso(altri, [e for _, e in percorso], {c.public_bytes(Encoding.DER) for c in radici})
     nomi = [str(v.value) for o in (NameOID.ORGANIZATION_NAME, NameOID.COMMON_NAME)
             for v in firmatario.subject.get_attributes_for_oid(o)]
     algoritmi = [_nome_firma(oid_firma, firmatario.public_key(), h)] + [
