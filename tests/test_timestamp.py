@@ -340,7 +340,7 @@ class TestToken(Base):
                 ((i,), (i, croce), (r, r2), ok), ((i,), (i, croce), (r2,), no), ((i, r), (i, croce), (r, r2), ok),
                 ((croce,), (i, croce), (r, r2), no), ((i,), (i,), (i, r), ok), ((i, r), (i,), (i, r), ok),
                 ((i, r), (i, r), (i,), ok), ((i, r), (i,), (i,), no), ((r,), (r,), (i,), ok),
-                ((i, estraneo), (i, estraneo), (i,), no), ((r,), (i,), (i, r), no), ((i, estraneo), (i, croce, estraneo), (r, r2), no)):
+                ((i, estraneo), (i, estraneo), (i,), no), ((r,), (i,), (i, r), ok), ((i, estraneo), (i, croce, estraneo), (r, r2), no)):
             for c in itertools.permutations(certi):
                 for a in itertools.permutations(ancore):
                     with self.subTest(len(certi), nominati=[x.serial_number for x in nominati]):
@@ -366,6 +366,13 @@ class TestToken(Base):
         tok = T.token(self.tst(), self.tsa, [i, self.ca[1]], ess=None, extra=[ess_attributo(*map(ess_id, (t, i, self.ca[1])))])
         usati = tm._verifica(tok, lambda h: tm.impronta(self.FIRMA, h), [i], None)[2]
         self.assertEqual([c.serial_number for c in usati], [t.serial_number, i.serial_number])
+        # a common core that took a path without an anchor would still be a refusal, not a traceback
+        up = T.certificato("up", ca=True)
+        inter = T.certificato("twin", up, ca=True)
+        twin, tsa = T.certificato("twin", up, ca=True, chiave=inter[0])[1], T.certificato("tsa", inter)
+        with mock.patch.object(tm.rfc3161, "token_problem", lambda _t, _s, _a, others, stands: None if stands(others[1:], []) else "x"):
+            with self.assertRaisesRegex(tm.MarcaError, "no chain"):
+                tm._verifica(T.token(self.tst(), tsa, [inter[1]]), lambda h: tm.impronta(self.FIRMA, h), [twin], None)
 
     def test_the_names_do_not_spend_the_keys_twice(self):
         """LAVORO_RSA is one for all the paths tried for one token: each key is tested once, whatever the token names."""

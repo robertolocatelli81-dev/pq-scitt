@@ -239,12 +239,12 @@ def _off_path(parts: _Token, signer: bytes, anchors: Sequence[bytes], others: Se
             stands([c for c in top if c not in certs], [c for c in below if c not in certs]) for certs in each)
 
     def beyond(top: bytes) -> bool:
-        """the path goes on above an anchor (or the signer, when it is one) up to `top`, which is named and no anchor"""
+        """the path goes on above an anchor (or the signer, when it is one) up to `top`, which is named"""
         way = [c for c in [*below, *free] if c != top]
         return through_all([top], way) and (signer in anchors or not stands([top], [c for c in way if c not in anchors]))
     # a named one that is not given takes nothing away, so the path still stands without it: refused
     return not (any(through_all(top, below) for top in [*([c] for c in anchors if c in hit), free] if top)
-                or any(beyond(c) for c in hit if c not in anchors))
+                or any(beyond(c) for c in hit))
 
 
 def token_problem(token: bytes, signer: bytes, anchors: Sequence[bytes], others: Sequence[bytes],

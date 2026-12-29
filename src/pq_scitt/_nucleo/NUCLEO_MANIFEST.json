@@ -16,9 +16,9 @@
     "openssl.py": "25422e82408a08d004bb16ec7e9bcc5c7c1357b89c1b82de2685b7b0250f633a",
     "programs.py": "485153a7d908345f55693e87e90ad5baab35d467f02370d86e16422a51806fa3",
     "registry.py": "fc40e977e5e819fc520bf6a40c5b9334524bf6f3ae58aea644b950d1ee9017a0",
-    "rfc3161.py": "9f9ca372ea9bc3b51237fd1389434da48c4efe1f27f698a5592218354a5e2901"
+    "rfc3161.py": "762debb528c7d213a50e89206a6ee0b90546688e41c582697ddd318939c3c5ad"
   },
   "format": "omega-nucleo-manifest/1",
-  "nucleo_commit": "73cda4422735d77caedd09a5757be6dadd7330de",
+  "nucleo_commit": "3cd74fb59b5247607a8002c51b220f05f38b1407",
   "nucleo_version": "0.11.0"
 }

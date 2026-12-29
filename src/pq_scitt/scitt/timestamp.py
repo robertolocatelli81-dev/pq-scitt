@@ -492,8 +492,10 @@ def _percorso(token: bytes, firmatario, certi, radici, quando: Fraction, giorno:
         return primo
     # the last path found: every certificate the token names is on it (without any one of them there is none). What is
     # above its last anchor is named by the token and not used
-    while trovati[-1][0][1] not in radici:
+    while trovati[-1] and trovati[-1][0][1] not in radici:
         trovati[-1].pop(0)
+    if not trovati[-1]:   # not reached: the common core takes no path without an anchor
+        raise _no("no chain from the signer's certificate to a trust anchor")
     return trovati[-1]
 
 
