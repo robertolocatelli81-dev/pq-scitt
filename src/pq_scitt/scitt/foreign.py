@@ -147,12 +147,12 @@ def carica_chiavi(dati: bytes, giorno: Optional[str] = None) -> List[Chiave]:
                 raise ValueError("1 to 64 keys")
             chiavi = [_cose_key(m, giorno) for m in voci]
     except UnsupportedAlgorithm:
-        raise ValueError("chiavi_fuori_forma a key this library does not support") from None
+        raise ValueError("keys_malformed a key this library does not support") from None
     except (ValueError, TypeError, OverflowError) as e:
-        raise ValueError("chiavi_fuori_forma %s" % e) from None
+        raise ValueError("keys_malformed %s" % e) from None
     kid = [c.kid for c in chiavi if c.kid is not None]
     if len(set(kid)) != len(kid):
-        raise ValueError("chiavi_fuori_forma two keys with one kid")
+        raise ValueError("keys_malformed two keys with one kid")
     return chiavi
 
 
@@ -218,18 +218,18 @@ def _apri(dati, cosa: str) -> _Messaggio:
     if not isinstance(prot, dict):
         raise _Rifiuto("forma_cose", cosa + " protected header not a map")
     if set(prot) & set(nonprot):                # RFC 9052 §3: a label in both is a malformed message
-        raise _Rifiuto("etichetta_ripetuta", cosa + ": in the protected and in the unprotected header")
+        raise _Rifiuto("label_repeated", cosa + ": in the protected and in the unprotected header")
     if H_CRIT in nonprot:
-        raise _Rifiuto("crit_non_capito", cosa + ": crit outside the protected header")
+        raise _Rifiuto("crit_not_understood", cosa + ": crit outside the protected header")
     if H_CRIT in prot:                          # RFC 9052 §3.1
         crit = prot[H_CRIT]
         if not isinstance(crit, list) or not crit or any(type(c) not in (int, str) or c not in prot for c in crit):
-            raise _Rifiuto("crit_non_capito", cosa + ": crit out of form")
+            raise _Rifiuto("crit_not_understood", cosa + ": crit out of form")
         ignote = [c for c in crit if c not in CAPITE]
         if ignote:
-            raise _Rifiuto("crit_non_capito", "%s: %s" % (cosa, json.dumps(ignote)[:200]))
+            raise _Rifiuto("crit_not_understood", "%s: %s" % (cosa, json.dumps(ignote)[:200]))
     if type(prot.get(sx.H_ALG)) is not int:
-        raise _Rifiuto("alg_non_ammesso", cosa + ": no integer alg in the protected header")
+        raise _Rifiuto("alg_not_admitted", cosa + ": no integer alg in the protected header")
     if sx.H_KID in prot and not isinstance(prot[sx.H_KID], bytes):
         raise _Rifiuto("forma_cose", cosa + " kid")
     return _Messaggio(prot_b, prot, nonprot, contenuto, firma, testa + pezzi[0] + b"\xa0" + pezzi[2] + pezzi[3])
@@ -271,7 +271,7 @@ def _radice_rfc9162(vdp, voce: bytes) -> bytes:
             raise _Rifiuto("prova_fuori_profilo")
         radici.add(sv.radice_da_prova(voce, p[1], p[0], p[2]))
     if len(radici) != 1:
-        raise _Rifiuto("radici_diverse")
+        raise _Rifiuto("roots_differ")
     return radici.pop()
 
 
@@ -296,7 +296,7 @@ def _radice_ccf(vdp, impronta: bytes) -> bytes:
             raise _Rifiuto("prova_fuori_profilo", "leaf")
         percorso = _percorso_ccf(p[2], 0)
         if dato != impronta:
-            raise _Rifiuto("foglia_diversa", "the data-hash is not the one of this statement")
+            raise _Rifiuto("leaf_differs", "the data-hash is not the one of this statement")
         r = h(interno + h(evidenza.encode("utf-8")) + dato)
         for a_sinistra, x in percorso:
             r = h(x + r) if a_sinistra else h(r + x)
@@ -309,7 +309,7 @@ def _radice_ccf(vdp, impronta: bytes) -> bytes:
             r = h(x + r) if a_sinistra else h(r + x)
         radici.add(r)
     if len(radici) != 1:
-        raise _Rifiuto("radici_diverse")
+        raise _Rifiuto("roots_differ")
     return radici.pop()
 
 
@@ -333,13 +333,13 @@ def _receipt(dati, foglia: bytes, chiavi: List[Chiave], voce: str, iss_ts: Optio
         raise _Rifiuto("payload_receipt_attaccato", cosa)
     alg = m.prot[sx.H_ALG]
     if alg not in NOMI:
-        raise _NonControllata("alg_non_ammesso", "alg %d" % alg)
+        raise _NonControllata("alg_not_admitted", "alg %d" % alg)
     chiave = _scegli(chiavi, m.prot, cosa)
     if alg not in chiave.algoritmi:
         raise _Rifiuto("kid_altro_alg", cosa)
     _verifica_firma(alg, chiave.pub, m.firma, sx.sig_structure(m.prot_b, radice), "firma_receipt_non_valida", cosa)
     if iss_ts is not None and cwt[sx.CWT_ISS] != iss_ts:
-        raise _Rifiuto("iss_diverso", cosa)
+        raise _Rifiuto("iss_differs", cosa)
     iat = cwt.get(sx.CWT_IAT)
     return {"result": "verified", "vds": {1: "RFC9162_SHA256", 2: "CCF_LEDGER_SHA256"}[vds], "alg": NOMI[alg],
             "kid": None if sx.H_KID not in m.prot else m.prot[sx.H_KID].hex(), "iss": cwt.get(sx.CWT_ISS),
@@ -360,17 +360,33 @@ _ETICHETTE = {NameOID.COMMON_NAME: "CN", NameOID.LOCALITY_NAME: "L", NameOID.STA
 _IDCHAR = r"(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+"
 _DID = re.compile(r"did:x509:0:(sha256|sha384|sha512):([A-Za-z0-9_-]+)((?:::[a-z0-9-]+(?::%s)+)+)" % _IDCHAR)
 _OID = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+_ARCO_FULCIO = "1.3.6.1.4.1.57264.1."
+_FULCIO = {n: _ARCO_FULCIO + str(i) for i, n in enumerate((
+    "issuer", "build-signer-uri", "build-signer-digest", "runner-environment", "source-repository-uri",
+    "source-repository-digest", "source-repository-ref", "source-repository-identifier", "source-repository-owner-uri",
+    "source-repository-owner-identifier", "build-config-uri", "build-config-digest", "build-trigger", "run-invocation-uri",
+    "source-repository-visibility-at-signing", "deployment-environment", "token-subject"), 8)}
 
 
 def _no_did(perche: str) -> _Rifiuto:
-    return _Rifiuto("did_x509_non_valido", perche)
+    return _Rifiuto("did_x509_invalid", perche)
 
 
-def _decodifica(v: str) -> str:
+def _utf8(v: bytes) -> str:
     try:
-        return unquote_to_bytes(v).decode("utf-8")
+        return v.decode("utf-8")
     except UnicodeDecodeError:
         raise _no_did("a value that is not UTF-8") from None
+
+
+def _utf8_der(v: bytes) -> str:
+    """One DER UTF8String and nothing else: encoded again, it must be the same bytes."""
+    testo = v[2 + max(0, v[1] - 128):] if len(v) > 1 else b""
+    n = len(testo)
+    lungo = b"" if n < 128 else n.to_bytes((n.bit_length() + 7) // 8, "big")
+    if v != b"\x0c" + (bytes([128 + len(lungo)]) + lungo if lungo else bytes([n])) + testo:
+        raise _no_did("a Fulcio value that is not one DER UTF8String")
+    return _utf8(testo)
 
 
 def _nome(n: x509.Name) -> Dict[str, str]:
@@ -390,17 +406,23 @@ def _san(c: x509.Certificate) -> list:
     for g in () if e is None else e.value:
         if isinstance(g, x509.DirectoryName):
             _nome(g.value)
+        elif isinstance(g, x509.OtherName) and g.type_id.dotted_string == _ARCO_FULCIO + "7":
+            out.append(("othername", _ARCO_FULCIO + "7", _utf8_der(g.value)))
         elif type(g) not in tipi:
-            raise _no_did("a subject alternative name of a type that is not read here")
+            raise _no_did("a subject alternative name of a type did:x509 version 0 does not map")
         else:
             out.append((tipi[type(g)], g.value))
     return out
 
 
+def _estensione_fulcio(c: x509.Certificate, oid: str) -> Optional[bytes]:
+    e = timestamp._estensione(c, x509.ObjectIdentifier(oid))
+    return None if e is None else e.value.value
+
+
 def risolvi_did_x509(did: str, catena: List[x509.Certificate]) -> None:
     """did:x509 version 0 against the chain, leaf first: the fingerprint is that of a certificate above the leaf and every
-    predicate holds for the leaf. `subject`, `san` (email, dns, uri) and `eku` are read; the predicates of Fulcio and
-    `san:othername` are a refusal that says so. The signatures of the chain are _catena's work."""
+    predicate of the specification holds for the leaf. The signatures of the chain are _catena's work."""
     d = _DID.fullmatch(did)
     if not d:
         raise _no_did("not did:x509:0:<hash>:<fingerprint>::<predicate>")
@@ -419,14 +441,22 @@ def risolvi_did_x509(did: str, catena: List[x509.Certificate]) -> None:
             if len(parti) % 2 or len(set(chiavi)) != len(chiavi) or not all(
                     k in _ETICHETTE.values() or _OID.fullmatch(k) for k in chiavi):
                 raise _no_did("subject: distinct keys, each with a value")
-            vale = all(nomi.get(k) == _decodifica(v) for k, v in zip(chiavi, parti[1::2]))
+            vale = all(nomi.get(k) == _utf8(unquote_to_bytes(v)) for k, v in zip(chiavi, parti[1::2]))
         elif nome == "san" and len(parti) == 2:
-            vale = (parti[0], _decodifica(parti[1])) in san
+            vale = (parti[0], _utf8(unquote_to_bytes(parti[1]))) in san
+        elif nome == "san" and len(parti) == 3 and parti[0] == "othername":
+            vale = (*parti[:2], _utf8(unquote_to_bytes(parti[2]))) in san
+        elif nome == "fulcio-issuer" and len(parti) == 1:
+            v = _estensione_fulcio(catena[0], _ARCO_FULCIO + "1")
+            vale = v is not None and _utf8(v) == "https://" + _utf8(unquote_to_bytes(valore))
+        elif nome == "fulcio" and len(parti) == 2 and parti[0] in _FULCIO:
+            v = _estensione_fulcio(catena[0], _FULCIO[parti[0]])
+            vale = v is not None and _utf8_der(v) == _utf8(unquote_to_bytes(parti[1]))
         elif nome == "eku":
             e = timestamp._estensione(catena[0], ExtensionOID.EXTENDED_KEY_USAGE)
             vale = e is not None and valore in {o.dotted_string for o in e.value}
         else:
-            raise _no_did("predicate %s: not read here" % nome)
+            raise _no_did("predicate %s: not one of did:x509 version 0" % nome)
         if not vale:
             raise _no_did("the leaf certificate does not satisfy %s" % nome)
 
@@ -438,9 +468,8 @@ def _problema_certificato(c: x509.Certificate, quando: int, giorno: str, ultimo:
     """Rule 10 for one certificate, apart from what makes it an issuer."""
     if not c.not_valid_before_utc.timestamp() <= quando <= c.not_valid_after_utc.timestamp():
         return "not valid at the time it is judged at"
-    for e in c.extensions:
-        if e.oid == ExtensionOID.NAME_CONSTRAINTS or (e.critical and e.oid not in _CRITICHE):
-            return "extension %s is not applied by this verifier" % e.oid.dotted_string
+    if any(e.critical and e.oid.dotted_string.startswith(_ARCO_FULCIO) for e in c.extensions):
+        return "a critical Fulcio extension"
     try:
         pub = c.public_key()
         h = c.signature_hash_algorithm           # None for a signature with no separate hash: Ed25519, ML-DSA
@@ -453,10 +482,11 @@ def _problema_certificato(c: x509.Certificate, quando: int, giorno: str, ultimo:
     return None if isinstance(pub, tuple(_MLDSA.values())) else timestamp._problema_chiave(c, giorno, lavoro)
 
 
-def _catena(valore, quando: int, giorno: str) -> List[x509.Certificate]:
+def _catena(valore, quando: int, giorno: str) -> Tuple[List[x509.Certificate], Optional[str]]:
     """x5chain (RFC 9360): leaf first, each certificate signed by the next one, valid at `quando`, every key admitted on
-    `giorno`. The last one is not trusted by itself: the fingerprint of the did:x509 decides."""
-    no = lambda perche: _Rifiuto("x5chain_non_valida", perche)   # noqa: E731
+    `giorno`. The last one is not trusted by itself: the fingerprint of the did:x509 decides.
+    With them, what this verifier does not apply (rule 10), or None."""
+    no = lambda perche: _Rifiuto("x5chain_invalid", perche)   # noqa: E731
     if not isinstance(valore, list) or not 2 <= len(valore) <= MAX_CERTI:
         raise no("an array of 2 to %d certificates" % MAX_CERTI)
     try:
@@ -485,27 +515,29 @@ def _catena(valore, quando: int, giorno: str) -> List[x509.Certificate]:
                 raise no("certificate %d is not signed by certificate %d" % (i - 1, i)) from None
         if problema:
             raise no("certificate %d: %s" % (i, problema))
-    return certi
+    return certi, next(("certificate %d: extension %s is not applied by this verifier" % (i, e.oid.dotted_string)
+                        for i, c in enumerate(certi) for e in c.extensions
+                        if e.oid == ExtensionOID.NAME_CONSTRAINTS or e.critical and e.oid not in _CRITICHE), None)
 
 
 def _x5t(valore, foglia: x509.Certificate) -> None:
     if (not isinstance(valore, list) or len(valore) != 2 or type(valore[0]) is not int or valore[0] not in HASH_CONTENUTO
             or valore[1] != hashlib.new(HASH_CONTENUTO[valore[0]], foglia.public_bytes(serialization.Encoding.DER)).digest()):
-        raise _Rifiuto("x5chain_non_valida", "x5t is not the hash of the first certificate of x5chain")
+        raise _Rifiuto("x5chain_invalid", "x5t is not the hash of the first certificate of x5chain")
 
 
 def _emittente(m: _Messaggio, iss: str, messaggio: bytes, did: Optional[str], chiavi, quando: int, giorno: str) -> dict:
     """The signature of the statement: under the leaf of its x5chain, bound to the did:x509 asked for, or under a key
     given by the caller."""
-    alg = m.prot[sx.H_ALG]
+    alg, limite = m.prot[sx.H_ALG], None
     if alg not in NOMI:
-        raise _Rifiuto("alg_non_ammesso", "statement: alg %d" % alg)
+        raise _Rifiuto("alg_not_admitted", "statement: alg %d" % alg)
     if did is not None:
         if iss != did:
-            raise _Rifiuto("iss_diverso", "statement: iss is not the issuer asked for")
+            raise _Rifiuto("iss_differs", "statement: iss is not the issuer asked for")
         if H_X5CHAIN not in m.prot:
-            raise _Rifiuto("x5chain_non_valida", "no x5chain in the protected header")
-        catena = _catena(m.prot[H_X5CHAIN], quando, giorno)
+            raise _Rifiuto("x5chain_invalid", "no x5chain in the protected header")
+        catena, limite = _catena(m.prot[H_X5CHAIN], quando, giorno)
         risolvi_did_x509(did, catena)
         if H_X5T in m.prot:
             _x5t(m.prot[H_X5T], catena[0])
@@ -520,6 +552,8 @@ def _emittente(m: _Messaggio, iss: str, messaggio: bytes, did: Optional[str], ch
     if alg not in ammessi:
         raise _Rifiuto("kid_altro_alg", "statement")
     _verifica_firma(alg, pub, m.firma, messaggio, "firma_statement_non_valida", "statement")
+    if limite:                                  # after everything that can be proved wrong
+        raise _Rifiuto("x5chain_not_supported", limite)
     return come
 
 
@@ -528,25 +562,25 @@ def _emittente(m: _Messaggio, iss: str, messaggio: bytes, did: Optional[str], ch
 def _contenuto(m: _Messaggio, esterno: Optional[bytes]) -> Tuple[bytes, dict]:
     """(payload under the signature, what is known of it): RFC 9995 hash envelope, attached or detached payload."""
     if {H_HASH_CONTENUTO, H_TIPO_CONTENUTO, H_LUOGO} & set(m.nonprot):
-        raise _Rifiuto("contenuto_fuori_forma", "labels 258, 259 and 260 belong to the protected header (RFC 9995 §4)")
+        raise _Rifiuto("content_malformed", "labels 258, 259 and 260 belong to the protected header (RFC 9995 §4)")
     if H_HASH_CONTENUTO not in m.prot:
         if m.contenuto is None and esterno is None:
-            raise _Rifiuto("contenuto_assente", "a detached payload: --payload is needed")
+            raise _Rifiuto("content_missing", "a detached payload: --payload is needed")
         if None not in (m.contenuto, esterno) and m.contenuto != esterno:
-            raise _Rifiuto("contenuto_diverso", "the payload given is not the one in the statement")
+            raise _Rifiuto("content_differs", "the payload given is not the one in the statement")
         return (esterno if m.contenuto is None else m.contenuto), {"form": "attached" if esterno is None else "compared"}
     alg = m.prot[H_HASH_CONTENUTO]
     if type(alg) is not int or alg not in HASH_CONTENUTO:
-        raise _Rifiuto("contenuto_fuori_forma", "payload-hash-alg: SHA-256, SHA-384 or SHA-512")
+        raise _Rifiuto("content_malformed", "payload-hash-alg: SHA-256, SHA-384 or SHA-512")
     if sx.H_CTY in m.prot or sx.H_CTY in m.nonprot:
-        raise _Rifiuto("contenuto_fuori_forma", "a content type (3) in a hash envelope (RFC 9995 §4)")
+        raise _Rifiuto("content_malformed", "a content type (3) in a hash envelope (RFC 9995 §4)")
     h = hashlib.new(HASH_CONTENUTO[alg], esterno or b"")
     if m.contenuto is not None and len(m.contenuto) != h.digest_size:
-        raise _Rifiuto("contenuto_fuori_forma", "the payload has not the length of its hash")
+        raise _Rifiuto("content_malformed", "the payload has not the length of its hash")
     if esterno is None and m.contenuto is None:
-        raise _Rifiuto("contenuto_assente", "a detached digest: --payload, the content, is needed")
+        raise _Rifiuto("content_missing", "a detached digest: --payload, the content, is needed")
     if None not in (m.contenuto, esterno) and h.digest() != m.contenuto:
-        raise _Rifiuto("contenuto_diverso", "the content given has another hash")
+        raise _Rifiuto("content_differs", "the content given has another hash")
     return (h.digest() if m.contenuto is None else m.contenuto), {
         "form": "hash, content not given" if esterno is None else "hash, compared", "hash": HASH_CONTENUTO[alg]}
 

@@ -9,12 +9,12 @@ stays, under its private-use number: it is one signature that nobody can take ap
 1. Two exports of the same ledger, in two folders, each a complete `omega-scitt/1` or `/2` export verified as before: one under
    a classical algorithm (-19 Ed25519, -8 EdDSA, -51 ESP384), its twin under ML-DSA (-48, -49 or -50). Nothing in the format
    changes: a verifier that knows one of the two algorithms reads that export and does not see the other.
-2. `pq-scitt verify A ... --gemella B --gemella-alg N --gemella-ts-pub HEX --gemella-politica-pub HEX` accepts only when
+2. `pq-scitt verify A ... --twin B --twin-alg N --twin-ts-pub HEX --twin-policy-pub HEX` accepts only when
    **both** verify, each under its own keys given from outside, with the same `--revocata` and `--tsa-ca`. A twin that is
    missing, altered or signed under another algorithm is a refusal, whatever the other says.
 3. The two must say the same: ledger name (`sub`), profile, format, payload mode and rule of the policy, the `iss` of the
    issuer and of the transparency service, and the payload of every line, in order. The keys, their validity windows, the
-   revoked kids and the time `iat` may differ. Otherwise `gemella_diversa`.
+   revoked kids and the time `iat` may differ. Otherwise `twin_differs`.
 4. **Nothing in an export says that it has a twin.** Who takes the twin away leaves an export that verifies alone. The one who
    expects two signatures must ask for two, with the options of rule 2; the same holds for two signatures in one file when
    the verifier is content with one.
@@ -22,7 +22,7 @@ stays, under its private-use number: it is one signature that nobody can take ap
    the first: `pq-scitt export ... --sali-precedenti SALTS_OF_THE_FIRST --sali NEW_FILE`. With `--estendi`,
    `--sali-precedenti` takes the salts file of the twin already extended. Equal salts show that the two exports
    are of the same lines, which rule 3 says anyway.
-6. `--gemella` does not go with `--consistenza`: each export is checked against its own older one, then the pair.
+6. `--twin` does not go with `--consistenza`: each export is checked against its own older one, then the pair.
 
 ## Which algorithms together
 

@@ -56,7 +56,7 @@ MOTIVI = cbor.MOTIVI + (
     "header_protetto_fuori_profilo", "header_non_protetto_fuori_profilo", "cty_fuori_profilo", "cwt_fuori_profilo",
     "iss_fuori_profilo", "receipt_assente", "troppe_receipt", "vds_non_ammesso", "vdp_fuori_profilo",
     "prova_fuori_profilo", "indice_oltre_albero", "percorso_lunghezza", "payload_receipt_attaccato",
-    "payload_statement_assente", "firma_lunghezza", "firma_composita_s_alta", "firma_ecdsa_s_alta", "mldsa_non_disponibile",
+    "payload_statement_assente", "firma_lunghezza", "firma_composita_s_alta", "ecdsa_high_s", "mldsa_non_disponibile",
     "chiave_ed25519_rifiutata", "firma_receipt_non_valida",
     "firma_statement_non_valida", "sub_diversi", "radice_non_attesa", "tree_size_non_atteso",
     "payload_non_json", "catena_riga_non_valida", "politica_fuori_profilo", "tree_size_non_firmato",
@@ -65,11 +65,12 @@ MOTIVI = cbor.MOTIVI + (
     "marca_assente", "marca_fuori_forma", "marca_impronta", "marca_non_valida", "iat_dopo_marca",
     "rinnovo_non_valido",
     # docs/PAIR.md
-    "gemella_diversa",
+    "twin_differs",
     # docs/FOREIGN.md
-    "crit_non_capito", "etichetta_ripetuta", "alg_non_ammesso", "chiavi_fuori_forma", "iss_diverso", "x5chain_non_valida",
-    "did_x509_non_valido", "contenuto_fuori_forma", "contenuto_diverso", "contenuto_assente", "foglia_diversa",
-    "radici_diverse",
+    "crit_not_understood", "label_repeated", "alg_not_admitted", "keys_malformed", "iss_differs", "x5chain_invalid",
+    "x5chain_not_supported",
+    "did_x509_invalid", "content_malformed", "content_differs", "content_missing", "leaf_differs",
+    "roots_differ",
 )
 
 PROT_STATEMENT = frozenset({sx.H_ALG, sx.H_CTY, sx.H_KID, sx.H_CWT})
@@ -171,7 +172,7 @@ def _verifica_firma(alg: int, pub: bytes, firma: bytes, messaggio: bytes, motivo
             sx.MLDSA[alg][1].from_public_bytes(pub).verify(firma, messaggio)
         elif alg == sx.ALG_ESP384:
             if not sx.verifica_esp384(pub, firma, messaggio):     # docs/COMPOSITE.md, rule 2
-                raise _Rifiuto("firma_ecdsa_s_alta", cosa)
+                raise _Rifiuto("ecdsa_high_s", cosa)
         else:   # an algorithm of the list without a verifier here: never accepted
             raise _Rifiuto("alg_non_atteso", cosa)
     except UnsupportedAlgorithm:      # 47.0.0 has the module and not the algorithm: not checked, so not accepted
@@ -582,13 +583,13 @@ def verifica_cartella(cartella: str, *, alg_statement: int, alg_receipt: int, ch
                               "marca": marca, "rinnovo": rinnovo, "politica": p, "righe": pubblici})
 
 
-def verifica_gemelle(cartella: str, gemella: str, *, chiave_ts, chiave_politica, gemella_ts, gemella_politica,
+def verify_twins(cartella: str, twin: str, *, chiave_ts, chiave_politica, twin_ts, twin_policy,
                      revocate_esterne=(), righe=None, sali=None, radici_tsa=None) -> Esito:
     """docs/PAIR.md: two exports of one ledger, one under a classical algorithm and one under ML-DSA. Each verifies by
     itself, with the same revoked kids and trust anchors, and the two say the same. The keys are pairs (alg, public
-    key), the TS and the policy key of one export with one alg. campi: those of `cartella`, and "gemella"."""
-    alg, alg_g = chiave_ts[0], gemella_ts[0]
-    if ((alg, alg_g) != (chiave_politica[0], gemella_politica[0])
+    key), the TS and the policy key of one export with one alg. campi: those of `cartella`, and "twin"."""
+    alg, alg_g = chiave_ts[0], twin_ts[0]
+    if ((alg, alg_g) != (chiave_politica[0], twin_policy[0])
             or (alg, alg_g) not in sx.COPPIE and (alg_g, alg) not in sx.COPPIE):
         raise ValueError("a pair is one alg of %s and one of %s" % (sx.ALG_CLASSICI, sx.ALG_POST_QUANTISTICI))
     e = verifica_cartella(cartella, alg_statement=alg, alg_receipt=alg, chiave_ts=chiave_ts,
@@ -596,8 +597,8 @@ def verifica_gemelle(cartella: str, gemella: str, *, chiave_ts, chiave_politica,
                           radici_tsa=radici_tsa)
     if not e.ok:
         return e
-    g = verifica_cartella(gemella, alg_statement=alg_g, alg_receipt=alg_g, chiave_ts=gemella_ts,
-                          chiave_politica=gemella_politica, revocate_esterne=revocate_esterne, radici_tsa=radici_tsa)
+    g = verifica_cartella(twin, alg_statement=alg_g, alg_receipt=alg_g, chiave_ts=twin_ts,
+                          chiave_politica=twin_policy, revocate_esterne=revocate_esterne, radici_tsa=radici_tsa)
     if not g.ok:
         return Esito(False, g.motivo, "twin: " + g.dettaglio)
 
@@ -607,8 +608,8 @@ def verifica_gemelle(cartella: str, gemella: str, *, chiave_ts, chiave_politica,
                                  "iss": sorted({a["iss"] for a in p["ancore"]}),
                                  **{k: p[k] for k in ("profilo", "regola", "payload", "formato", "vds")}})
     if detto(e.campi) != detto(g.campi):
-        return Esito(False, "gemella_diversa", "%d and %d leaves" % (e.campi["tree_size"], g.campi["tree_size"]))
-    return Esito(True, campi={**e.campi, "gemella": g.campi})
+        return Esito(False, "twin_differs", "%d and %d leaves" % (e.campi["tree_size"], g.campi["tree_size"]))
+    return Esito(True, campi={**e.campi, "twin": g.campi})
 
 
 def consistenza_regge(m: int, n: int, radice_m: bytes, radice_n: bytes, percorso) -> bool:
@@ -741,11 +742,11 @@ def descrivi_marca(m) -> str:
 
 
 def _main(argv=None) -> int:
-    """pq-scitt verify CARTELLA --alg -19 --ts-pub HEX --politica-pub HEX
+    """pq-scitt verify FOLDER --alg -19 --ts-pub HEX --politica-pub HEX
     The public keys of the TS and of the policy are given from OUTSIDE (they are not read from the manifest)."""
     p = Parser(prog="pq-scitt verify",
                description="Verify an omega-scitt/1 or /2 folder (export of pq-scitt export).")
-    p.add_argument("cartella")
+    p.add_argument("cartella", metavar="folder")
     p.add_argument("--alg", type=int, required=True, choices=sx.ALG_AMMESSI)
     p.add_argument("--ts-pub", required=True)
     p.add_argument("--politica-pub", required=True)
@@ -756,30 +757,30 @@ def _main(argv=None) -> int:
                    help="trust anchors of the TSA: the export must carry a time-stamp token under them")
     p.add_argument("--registro", help="profile /2 riservato: the JSONL ledger, with --sali")
     p.add_argument("--sali", help="profile /2 riservato: the salts file of the export, with --registro")
-    p.add_argument("--consistenza", metavar="VECCHIA",
-                   help="verify that CARTELLA extends the export in VECCHIA (consistenza.json, amendment 11)")
-    p.add_argument("--gemella", metavar="CARTELLA2",
+    p.add_argument("--consistenza", metavar="OLD",
+                   help="verify that the export extends the one in OLD (consistenza.json, amendment 11)")
+    p.add_argument("--twin", metavar="DIR2",
                    help="the twin export, signed with an algorithm of the other kind: both must verify and say the same "
                         "(docs/PAIR.md); needs the three options below")
-    p.add_argument("--gemella-alg", type=int, choices=sx.ALG_CLASSICI + sx.ALG_POST_QUANTISTICI)   # classe-ok: C173 the choices close the list
-    p.add_argument("--gemella-ts-pub")
-    p.add_argument("--gemella-politica-pub")
+    p.add_argument("--twin-alg", type=int, choices=sx.ALG_CLASSICI + sx.ALG_POST_QUANTISTICI)   # classe-ok: C173 the choices close the list
+    p.add_argument("--twin-ts-pub")
+    p.add_argument("--twin-policy-pub")
     a = p.parse_args(argv)
     try:
         ts, pol = bytes.fromhex(a.ts_pub), bytes.fromhex(a.politica_pub)
-        g_ts, g_pol = bytes.fromhex(a.gemella_ts_pub or ""), bytes.fromhex(a.gemella_politica_pub or "")
+        g_ts, g_pol = bytes.fromhex(a.twin_ts_pub or ""), bytes.fromhex(a.twin_policy_pub or "")
     except ValueError:
         sx.stampa("REFUSED chiave_non_hex")
         return 2
     if (a.registro is None) != (a.sali is None):
         p.error("--registro and --sali go together")
-    coppia = [x is not None for x in (a.gemella, a.gemella_alg, a.gemella_ts_pub, a.gemella_politica_pub)]
+    coppia = [x is not None for x in (a.twin, a.twin_alg, a.twin_ts_pub, a.twin_policy_pub)]
     if any(coppia) and not all(coppia):
-        p.error("--gemella, --gemella-alg, --gemella-ts-pub and --gemella-politica-pub go together")
-    if a.gemella is not None and a.consistenza is not None:
-        p.error("--gemella does not go with --consistenza: check each export against its own older one")
-    if a.gemella is not None and (a.alg, a.gemella_alg) not in sx.COPPIE and (a.gemella_alg, a.alg) not in sx.COPPIE:
-        p.error("--alg and --gemella-alg: one of %s, the other of %s" % (sx.ALG_CLASSICI, sx.ALG_POST_QUANTISTICI))
+        p.error("--twin, --twin-alg, --twin-ts-pub and --twin-policy-pub go together")
+    if a.twin is not None and a.consistenza is not None:
+        p.error("--twin does not go with --consistenza: check each export against its own older one")
+    if a.twin is not None and (a.alg, a.twin_alg) not in sx.COPPIE and (a.twin_alg, a.alg) not in sx.COPPIE:
+        p.error("--alg and --twin-alg: one of %s, the other of %s" % (sx.ALG_CLASSICI, sx.ALG_POST_QUANTISTICI))
     try:
         revocate = leggi_revocate(a.revocata)
         radici = None if a.tsa_ca is None else leggi_radici(a.tsa_ca)
@@ -808,17 +809,17 @@ def _main(argv=None) -> int:
             return 1
     comuni = dict(chiave_ts=(a.alg, ts), chiave_politica=(a.alg, pol), revocate_esterne=revocate, righe=righe, sali=sali,
                   radici_tsa=radici)
-    if a.gemella is None:
+    if a.twin is None:
         e = verifica_cartella(a.cartella, alg_statement=a.alg, alg_receipt=a.alg, **comuni)
     else:
-        e = verifica_gemelle(a.cartella, a.gemella, gemella_ts=(a.gemella_alg, g_ts),
-                             gemella_politica=(a.gemella_alg, g_pol), **comuni)
+        e = verify_twins(a.cartella, a.twin, twin_ts=(a.twin_alg, g_ts),
+                             twin_policy=(a.twin_alg, g_pol), **comuni)
     if e.ok:
-        g = e.campi.get("gemella")
+        g = e.campi.get("twin")
         sx.stampa("OK %d leaves, root %s, sub %s, %s%s%s%s" % (e.campi["tree_size"], e.campi["radice"], e.campi["sub"],
               e.campi["profilo"], ", commitments and chain verified with the salts" if righe is not None else "",
               descrivi_marca(e.campi["marca"]) + timestamp.descrivi_rinnovo(e.campi["rinnovo"]),
-              "" if g is None else "; twin under alg %d, the same lines, root %s%s" % (a.gemella_alg, g["radice"],
+              "" if g is None else "; twin under alg %d, the same lines, root %s%s" % (a.twin_alg, g["radice"],
               descrivi_marca(g["marca"]) + timestamp.descrivi_rinnovo(g["rinnovo"]))))
         return 0
     sx.stampa("REFUSED %s %s" % (e.motivo, e.dettaglio))

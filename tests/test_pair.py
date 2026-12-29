@@ -49,10 +49,10 @@ class Base(unittest.TestCase):
 
     @staticmethod
     def chiavi(k, prefisso="chiave"):
-        return {prefisso + "_ts": (k[1].alg, k[1].pub), prefisso + "_politica": (k[2].alg, k[2].pub)}
+        return {prefisso + "_ts": (k[1].alg, k[1].pub), prefisso + ("_politica" if prefisso == "chiave" else "_policy"): (k[2].alg, k[2].pub)}
 
     def coppia(self, a, b, **kw):
-        e = sv.verifica_gemelle(a[0], b[0], **self.chiavi(a[1]), **self.chiavi(b[1], "gemella"), **kw)
+        e = sv.verify_twins(a[0], b[0], **self.chiavi(a[1]), **self.chiavi(b[1], "twin"), **kw)
         return "ok" if e.ok else e.motivo
 
 
@@ -110,7 +110,7 @@ class TestNewAlgorithms(Base):
             self.assertLessEqual(s, n // 2)
             sv._verifica_firma(-51, f.pub, b, b"m", "firma_statement_non_valida", "x")
             alta = r + (n - s).to_bytes(48, "big")
-            for firma, pub, motivo in ((alta, f.pub, "firma_ecdsa_s_alta"), (r + bytes(48), f.pub, "firma_receipt_non_valida"),
+            for firma, pub, motivo in ((alta, f.pub, "ecdsa_high_s"), (r + bytes(48), f.pub, "firma_receipt_non_valida"),
                                        (bytes(96), f.pub, "firma_receipt_non_valida"), (b, b"\x06" + f.pub[1:], "firma_receipt_non_valida"),
                                        (b, b"\x07" + f.pub[1:], "firma_receipt_non_valida"), (b, b"\x04" + bytes(96), "firma_receipt_non_valida")):
                 with self.assertRaises(sv._Rifiuto) as c:
@@ -186,24 +186,24 @@ class TestPair(Base):
         r["self_hash"] = sx.hash_riga_ops(r)
         for n, (kw, atteso) in enumerate((
                 ({}, "ok"), ({"adesso": IAT + 50}, "ok"), ({"revocate": ["0" * 32]}, "ok"),
-                ({"validita": dict.fromkeys(sx.RUOLI, (IAT - 5, IAT + 5))}, "ok"), ({"nome": "altra"}, "gemella_diversa"),
-                ({"iss_issuer": "j"}, "gemella_diversa"), ({"iss_ts": "j"}, "gemella_diversa"),
-                ({"versione": 1, "validita": None, "adesso": None}, "gemella_diversa"), ({"payload": "riservato"}, "gemella_diversa"),
-                ({"righe": altre}, "gemella_diversa"), ({"righe": righe[:3] + [r]}, "gemella_diversa"))):
+                ({"validita": dict.fromkeys(sx.RUOLI, (IAT - 5, IAT + 5))}, "ok"), ({"nome": "altra"}, "twin_differs"),
+                ({"iss_issuer": "j"}, "twin_differs"), ({"iss_ts": "j"}, "twin_differs"),
+                ({"versione": 1, "validita": None, "adesso": None}, "twin_differs"), ({"payload": "riservato"}, "twin_differs"),
+                ({"righe": altre}, "twin_differs"), ({"righe": righe[:3] + [r]}, "twin_differs"))):
             self.assertEqual(self.coppia(a, self.esporta("b%d" % n, -50, **{"righe": righe, **kw})), atteso, kw)
 
     def test_salts(self):
         righe = T._righe_ops(5)
         a = self.esporta("a", -19, righe[:3], payload="riservato")
         sali = a[2]["sali"]
-        self.assertEqual(self.coppia(a, self.esporta("b", -49, righe[:3], payload="riservato")), "gemella_diversa")
-        b = self.esporta("c", -49, righe[:3], payload="riservato", sali_gemella=sali)
+        self.assertEqual(self.coppia(a, self.esporta("b", -49, righe[:3], payload="riservato")), "twin_differs")
+        b = self.esporta("c", -49, righe[:3], payload="riservato", twin_salts=sali)
         self.assertEqual(b[2]["sali"], sali)
         self.assertEqual(self.coppia(a, b), "ok")
         self.assertEqual(self.coppia(a, b, righe=righe[:3], sali=sali), "ok")
         self.assertEqual(self.coppia(a, b, righe=righe[:3], sali=sali[::-1]), "impegno_non_valido")
-        for kw in ({"sali_gemella": sali[:2]}, {"sali_gemella": sali, "payload": "chiaro"},
-                   {"sali_gemella": sali, "versione": 1, "validita": None, "adesso": None}):
+        for kw in ({"twin_salts": sali[:2]}, {"twin_salts": sali, "payload": "chiaro"},
+                   {"twin_salts": sali, "versione": 1, "validita": None, "adesso": None}):
             with self.assertRaisesRegex(sx.ExportError, "salts of the twin"):
                 self.esporta("no", -49, righe[:3], **{"payload": "riservato", **kw})
         # both extended: the second with the salts the first has now
@@ -217,7 +217,7 @@ class TestPair(Base):
         b2 = estendi(b, "b2", a2[2]["sali"])
         self.assertEqual(b2[2]["sali"], a2[2]["sali"])
         self.assertEqual(self.coppia(a2, b2, righe=righe, sali=a2[2]["sali"]), "ok")
-        self.assertEqual(self.coppia(a2, estendi(b, "b3", sali)), "gemella_diversa")
+        self.assertEqual(self.coppia(a2, estendi(b, "b3", sali)), "twin_differs")
         for cattivi in (a2[2]["sali"][:4], a2[2]["sali"] + sali[:1], sali[:2]):
             self.assertRaisesRegex(sx.ExportError, "salts of the previous", estendi, b, "no", cattivi)
         self.assertRaisesRegex(sx.ExportError, "rewrites the past", estendi, b, "no", a2[2]["sali"][::-1])
@@ -256,7 +256,7 @@ class TestPair(Base):
         def pubbliche(c, prefisso="--"):
             with open(os.path.join(c, "manifest.json"), encoding="utf-8") as f:
                 m = json.load(f)["chiavi_pubbliche_da_confrontare_fuori_banda"]
-            return [prefisso + "ts-pub", m["ts"][1], prefisso + "politica-pub", m["politica"][1]]
+            return [prefisso + "ts-pub", m["ts"][1], prefisso + ("politica-pub" if prefisso == "--" else "policy-pub"), m["politica"][1]]
         a, b, c = (os.path.join(self.d, x) for x in "abc")
         base = ["--nome", "r", "--payload", "riservato", "--effimere"]
         self.assertEqual(di(sx._main, reg, a, *base, "--sali", s1, "--alg", "-51")[0], 0)
@@ -267,21 +267,21 @@ class TestPair(Base):
         for extra in (["--payload", "chiaro"], ["--payload", "riservato", "--versione", "1"]):
             self.assertEqual(di(sx._main, reg, c, "--nome", "r", "--effimere", "--sali-precedenti", s1, *extra)[0], 2)
         una = [a, "--alg", "-51", *pubbliche(a)]
-        gemella = ["--gemella", b, "--gemella-alg", "-50", *pubbliche(b, "--gemella-")]
+        twin = ["--twin", b, "--twin-alg", "-50", *pubbliche(b, "--twin-")]
         self.assertEqual(di(sv._main, *una)[0], 0)
-        rc, detto = di(sv._main, *una, *gemella, "--registro", reg, "--sali", s1)
+        rc, detto = di(sv._main, *una, *twin, "--registro", reg, "--sali", s1)
         self.assertEqual(rc, 0, detto)
         self.assertIn("; twin under alg -50, the same lines, root ", detto)
         self.assertNotIn("twin", di(sv._main, *una)[1])
-        rovescio = [b, "--alg", "-50", *pubbliche(b), "--gemella", a, "--gemella-alg", "-51", *pubbliche(a, "--gemella-")]
+        rovescio = [b, "--alg", "-50", *pubbliche(b), "--twin", a, "--twin-alg", "-51", *pubbliche(a, "--twin-")]
         self.assertEqual(di(sv._main, *rovescio)[0], 0)
-        self.assertEqual(di(sv._main, *una, "--gemella", a, *gemella[2:])[0], 1)
+        self.assertEqual(di(sv._main, *una, "--twin", a, *twin[2:])[0], 1)
         for n in range(0, 8, 2):                                   # three of the four options
-            self.assertEqual(di(sv._main, *una, *gemella[:n], *gemella[n + 2:])[0], 2)
-        self.assertEqual(di(sv._main, *una, *gemella[:3], "-19", *gemella[4:])[0], 2)
-        self.assertEqual(di(sv._main, *una, *gemella[:3], "-65556", *gemella[4:])[0], 2)
-        self.assertEqual(di(sv._main, *una, *gemella, "--consistenza", b)[0], 2)
-        self.assertEqual(di(sv._main, *una, *gemella[:5], "zz", *gemella[6:])[0], 2)
+            self.assertEqual(di(sv._main, *una, *twin[:n], *twin[n + 2:])[0], 2)
+        self.assertEqual(di(sv._main, *una, *twin[:3], "-19", *twin[4:])[0], 2)
+        self.assertEqual(di(sv._main, *una, *twin[:3], "-65556", *twin[4:])[0], 2)
+        self.assertEqual(di(sv._main, *una, *twin, "--consistenza", b)[0], 2)
+        self.assertEqual(di(sv._main, *una, *twin[:5], "zz", *twin[6:])[0], 2)
 
 
 if __name__ == "__main__":

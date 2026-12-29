@@ -12,8 +12,10 @@ import os
 import random
 import tempfile
 import unittest
+from unittest import mock
 
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
@@ -111,16 +113,16 @@ class TestFilesOfOthers(unittest.TestCase):
         self.assertEqual((e.motivo, e.campi["verdict"], e.campi["receipts"][0]["vds"]), (None, "PASS", "CCF_LEDGER_SHA256"))
         self.assertEqual(e.campi["statement"]["payload"], {"form": "hash, content not given", "hash": "sha384"})
         self.assertEqual(e.campi["receipts"][0]["not_applied"], ["ccf.v1"])
-        for did, perche in ((MS_DID[0][:-1] + "2", "iss_diverso"), (MS_DID[1], "iss_diverso")):
+        for did, perche in ((MS_DID[0][:-1] + "2", "iss_differs"), (MS_DID[1], "iss_differs")):
             self.assertEqual(esito(s, chiavi_ts=ts, did=did, chiavi_issuer=None), perche)
         self.assertEqual(esito(s, chiavi_ts=ts, chiavi_issuer=None), "RECEIPT_ONLY")
-        self.assertEqual(esito(s, chiavi_ts=ts, did=MS_DID[0], chiavi_issuer=None, contenuto=b"x"), "contenuto_diverso")
+        self.assertEqual(esito(s, chiavi_ts=ts, did=MS_DID[0], chiavi_issuer=None, contenuto=b"x"), "content_differs")
 
     def test_microsoft_altered_copies(self):
         d = {k[len("proofbundle/"):]: v for k, v in dati_di("foreign_scitt_ccf_ledger.json").items() if k.startswith("proofb")}
         ts = fo.carica_chiavi(d.pop("trusted-service-public-keys.cbor"))
         self.assertEqual({k[:-16]: esito(v, chiavi_ts=ts, did=MS_DID[1], chiavi_issuer=None) for k, v in d.items()}, {
-            "valid-original-receipt": "PASS", "invalid-consistency-root-mismatch": "radici_diverse",
+            "valid-original-receipt": "PASS", "invalid-consistency-root-mismatch": "roots_differ",
             "invalid-duplicate-leaf-label": "cbor_chiave_ripetuta", "invalid-duplicate-proof-label": "cbor_chiave_ripetuta",
             "invalid-trailing-proof-data": "cbor_byte_in_coda", "invalid-trailing-receipt-data": "cbor_byte_in_coda"})
 
@@ -142,20 +144,27 @@ class TestFilesOfOthers(unittest.TestCase):
         with open(DID_VETTORI, "rb") as f:
             dati = f.read()
         self.assertEqual(hashlib.sha256(dati).hexdigest(), DID_SHA256)
-        conta = {}
+        conta, altri = {}, {}
         for v in json.loads(dati):
             valido, i = "document" in v["output"], v["input"]
             try:
                 catena = [base64.urlsafe_b64decode(c + "==") for c in i["chain"]]
                 quando = max(int(fo.timestamp._certificato(c).not_valid_before_utc.timestamp()) for c in catena) + 1
-                fo.risolvi_did_x509(i["did"], fo._catena(catena, quando, "2026-12-29"))
-                nostro = "ok"
-            except (sv._Rifiuto, fo.timestamp.MarcaError):
-                nostro = "fulcio or othername" if valido and any(
-                    p in v["id"] for p in ("fulcio", "othername")) else "refused"
-            conta[valido, nostro] = conta.get((valido, nostro), 0) + 1
-        self.assertEqual(conta, {(False, "refused"): 120, (True, "ok"): 19, (True, "fulcio or othername"): 84,
-                                 (True, "refused"): 4})
+                certi, limite = fo._catena(catena, quando, "2026-12-29")
+                fo.risolvi_did_x509(i["did"], certi)
+                nostro = "ok" if limite is None else "x5chain_not_supported"
+            except (sv._Rifiuto, fo.timestamp.MarcaError) as e:
+                nostro = e.motivo
+            conta[valido, nostro == "ok"] = conta.get((valido, nostro == "ok"), 0) + 1
+            if valido and nostro != "ok":
+                altri[v["id"]] = nostro
+        self.assertEqual(altri, {
+            "critical-certificate-policies-extension-is-accepted": "x5chain_not_supported",
+            "san-within-permitted-subtree": "x5chain_not_supported",
+            "key-agreement-only-leaf": "x5chain_invalid",                       # the leaf signs the statement
+            "did-url-fragment-is-removed-from-document-id": "did_x509_invalid",     # a DID URL is not an iss
+            "fulcio-selector-lowercase-percent-escapes-preserve-document-id": "did_x509_invalid"})
+        self.assertEqual(conta, {(False, False): 120, (True, True): 102, (True, False): 5})
 
 
 class TestStatement(unittest.TestCase):
@@ -192,8 +201,6 @@ class TestStatement(unittest.TestCase):
         s = cbor.loads(statement(k, {1: -8, 15: {1: "i", 2: "s"}}))
         st = cbor.dumps(cbor.Tag(18, [s.value[0], {}, s.value[2], b"\1" + bytes(63)]))      # R the neutral point
         self.assertEqual(esito(st, receipt_staccate=[receipt1(st)], chiavi_issuer=chiavi(k, kid=None)), "chiave_ed25519_rifiutata")
-        from unittest import mock
-        from cryptography.exceptions import UnsupportedAlgorithm
         manca = mock.Mock(**{"verify.side_effect": UnsupportedAlgorithm("no")})
         self.assertEqual(esito(statement(prot={1: -49, 15: {1: "i", 2: "s"}}), chiavi_issuer=[fo.Chiave((-49,), manca, None)]),
                          "mldsa_non_disponibile")
@@ -224,7 +231,7 @@ class TestStatement(unittest.TestCase):
             buono = pezzi(b"\xa1\x19\x01\x8a" + cbor.dumps([r(pezzi(b"\xa0"))]))
             self.assertEqual(esito(buono), "PASS")
             self.assertEqual(esito(pezzi(b"\xa1\x19\x01\x8a" + cbor.dumps([r(voce_di(buono))]))),
-                             "firma_receipt_non_valida" if r is receipt1 else "foglia_diversa")
+                             "firma_receipt_non_valida" if r is receipt1 else "leaf_differs")
         with self.assertRaises(cbor.CBORError):
             cbor.loads(prot)                       # the closed reader stays closed
         for b, atteso in ((b"\xfb\x3f\xf8\0\0\0\0\0\0", 1.5), (b"\xc1\x01", cbor.Tag(1, 1)), (b"\x18\x01", 1)):
@@ -241,17 +248,17 @@ class TestStatement(unittest.TestCase):
     def test_headers(self):
         base = {1: -7, 15: {1: "i", 2: "s"}}
         for prot, nonprot, atteso in (
-                ({**base, 2: [15]}, None, "PASS"), ({**base, 2: [77], 77: 1}, None, "crit_non_capito"),
-                ({**base, 2: ["x"], "x": 1}, None, "crit_non_capito"), ({**base, 2: [15, 77]}, None, "crit_non_capito"),
-                ({**base, 2: [258]}, None, "crit_non_capito"),   # a label this verifier applies, and not there
-                ({**base, 2: []}, None, "crit_non_capito"), ({**base, 2: 15}, None, "crit_non_capito"),
-                ({**base, 2: [[1]]}, None, "crit_non_capito"), (base, {2: [15]}, "crit_non_capito"),
-                ({**base, 77: 1, "x": 2}, {78: 1}, "PASS"), ({**base, 77: 1}, {77: 1}, "etichetta_ripetuta"),
-                (base, {1: -7}, "etichetta_ripetuta"), ({**base, 4: "k"}, None, "forma_cose"),
-                ({**base, 1: -99}, None, "alg_non_ammesso"), ({**base, 1: "ES256"}, None, "alg_non_ammesso"),
+                ({**base, 2: [15]}, None, "PASS"), ({**base, 2: [77], 77: 1}, None, "crit_not_understood"),
+                ({**base, 2: ["x"], "x": 1}, None, "crit_not_understood"), ({**base, 2: [15, 77]}, None, "crit_not_understood"),
+                ({**base, 2: [258]}, None, "crit_not_understood"),   # a label this verifier applies, and not there
+                ({**base, 2: []}, None, "crit_not_understood"), ({**base, 2: 15}, None, "crit_not_understood"),
+                ({**base, 2: [[1]]}, None, "crit_not_understood"), (base, {2: [15]}, "crit_not_understood"),
+                ({**base, 77: 1, "x": 2}, {78: 1}, "PASS"), ({**base, 77: 1}, {77: 1}, "label_repeated"),
+                (base, {1: -7}, "label_repeated"), ({**base, 4: "k"}, None, "forma_cose"),
+                ({**base, 1: -99}, None, "alg_not_admitted"), ({**base, 1: "ES256"}, None, "alg_not_admitted"),
                 ({1: -7}, None, "cwt_fuori_profilo"), ({1: -7, 15: {1: "i"}}, None, "cwt_fuori_profilo"),
                 ({1: -7, 15: {2: "s"}}, None, "cwt_fuori_profilo"), ({1: -7, 15: {1: 1, 2: "s"}}, None, "cwt_fuori_profilo"),
-                ({**base, 394: []}, None, "etichetta_ripetuta")):
+                ({**base, 394: []}, None, "label_repeated")):
             self.assertEqual(esito(statement(prot=prot, nonprot=nonprot)), atteso, (prot, nonprot))
         self.assertEqual(esito(statement(prot={**base, 394: [receipt1(b"")]}, receipt=())), "forma_cose")
         e = fo.verifica_statement(statement(prot={**base, 77: 1}, nonprot={"y": 1}), chiavi_ts=chiavi(TS), adesso=ORA)
@@ -281,12 +288,12 @@ class TestStatement(unittest.TestCase):
         ignote = {"vds": lambda v: receipt1(v, {1: -35, 4: b"log-key", 395: 3}), "kid": lambda v: receipt1(v, altro_kid),
                   "alg": lambda v: receipt1(v, {1: -99, 4: b"log-key", 395: 1})}
         no = {"entry": (lambda v: receipt1(v + b"x"), "firma_receipt_non_valida"),
-              "ccf entry": (lambda v: receipt2(v + b"x"), "foglia_diversa"),
+              "ccf entry": (lambda v: receipt2(v + b"x"), "leaf_differs"),
               "alg of another key": (lambda v: receipt1(v, {1: -7, 4: b"log-key", 395: 1}), "kid_altro_alg"),
               "no vds": (lambda v: receipt1(v, {1: -35, 4: b"log-key"}), "vds_non_ammesso"),
               "unknown kid, two roots": (lambda v: receipt1(v, altro_kid, {-1: [cbor.dumps([1, 0, []]), cbor.dumps(
-                  [3, 2, [b"\0" * 32]])]}), "radici_diverse"),
-              "crit": (lambda v: receipt1(v, {1: -35, 2: [9], 9: 0, 395: 1}), "crit_non_capito"),
+                  [3, 2, [b"\0" * 32]])]}), "roots_differ"),
+              "crit": (lambda v: receipt1(v, {1: -35, 2: [9], 9: 0, 395: 1}), "crit_not_understood"),
               "not CBOR": (lambda v: b"\xff", "cbor_indefinito")}
         for b in buone.values():
             self.assertEqual(esito(statement(receipt=(b,))), "PASS")
@@ -296,16 +303,16 @@ class TestStatement(unittest.TestCase):
             for nome, (n, perche) in no.items():
                 for p in ((n, x), (x, n)) if x else ((n,),):
                     self.assertEqual(esito(statement(receipt=p)), perche, nome)
-        for x, perche in zip(ignote.values(), ("vds_non_ammesso", "kid_ignoto", "alg_non_ammesso")):
+        for x, perche in zip(ignote.values(), ("vds_non_ammesso", "kid_ignoto", "alg_not_admitted")):
             self.assertEqual(esito(statement(receipt=(x,))), perche)
             self.assertEqual(esito(statement(receipt=(x, x)), chiavi_issuer=chiavi(TS, kid=None)), "kid_altro_alg")
             self.assertEqual(esito(statement(prot={1: -7, 15: {1: "i", 2: "s"}}, receipt=(x,)), contenuto=b"no"),
-                             "contenuto_diverso")
+                             "content_differs")
         self.assertEqual(esito(statement(receipt=())), "receipt_assente")
         s = statement(receipt=())
         self.assertEqual(esito(s, receipt_staccate=[receipt1(s)]), "PASS")
         self.assertEqual(esito(statement(), iss_ts="https://log.example"), "PASS")
-        self.assertEqual(esito(statement(), iss_ts="https://other.example"), "iss_diverso")
+        self.assertEqual(esito(statement(), iss_ts="https://other.example"), "iss_differs")
         self.assertEqual(esito(statement(), chiavi_ts=chiavi(EMITTENTE, TS)[1:] + chiavi(EMITTENTE, kid=b"z")), "PASS")
         e = fo.verifica_statement(statement(receipt=(ignote["kid"], receipt2)), chiavi_ts=chiavi(TS), adesso=ORA)
         self.assertEqual([(x["result"], x.get("detail"), x.get("iat"), x.get("kid")) for x in e.campi["receipts"]],
@@ -363,7 +370,7 @@ class TestStatement(unittest.TestCase):
                 (lambda v: {-1: [c({1: [i, "e" * 1024, h(v)], 2: []})]}, lambda v: h(i + h(b"e" * 1024) + h(v)), "PASS"),
                 (lambda v: {-1: [c({**buona(v), 2: [[False, b]] * 65})]}, f, "prova_fuori_profilo"),
                 (lambda v: {-1: [c({**buona(v), 2: [[False, b]] * 64})]}, f, "firma_receipt_non_valida"),
-                (lambda v: {-1: [c(buona(v))], -2: [c({1: a, 2: [[False, b]]})]}, lambda v: h(f(v) + b), "radici_diverse"),
+                (lambda v: {-1: [c(buona(v))], -2: [c({1: a, 2: [[False, b]]})]}, lambda v: h(f(v) + b), "roots_differ"),
                 (lambda v: {-1: [c(buona(v))], -3: []}, f, "vdp_fuori_profilo"), (lambda v: {-2: []}, f, "vdp_fuori_profilo"),
                 (lambda v: {-1: [c({**buona(v), 3: 1})]}, f, "prova_fuori_profilo"),
                 (lambda v: {-1: [c({**buona(v), 1: [i, "", h(v)]})]}, f, "prova_fuori_profilo"),
@@ -372,7 +379,7 @@ class TestStatement(unittest.TestCase):
                 (lambda v: {-1: [c({**buona(v), 1: [i, "e", h(v), 1]})]}, f, "prova_fuori_profilo"),
                 (lambda v: {-1: [c({**buona(v), 2: [[0, b]]})]}, f, "prova_fuori_profilo"),
                 (lambda v: {-1: [c({**buona(v), 2: [[False, b, 1]]})]}, f, "prova_fuori_profilo"),
-                (lambda v: {-1: [c(buona(v)), c({**buona(v), 2: []})]}, f, "radici_diverse")):
+                (lambda v: {-1: [c(buona(v)), c({**buona(v), 2: []})]}, f, "roots_differ")):
             s = statement(receipt=(lambda v: receipt2(v, prove(v), radice(v)),))   # noqa: B023
             self.assertEqual(esito(s), perche)
 
@@ -390,12 +397,12 @@ class TestStatement(unittest.TestCase):
         d = hashlib.sha384(b"doc").digest()
         for prot, payload, dato, atteso in (
                 ({1: -7, 258: -43, **cwt}, d, None, "PASS"), ({1: -7, 258: -43, **cwt}, d, b"doc", "PASS"),
-                ({1: -7, 258: -43, **cwt}, d, b"no", "contenuto_diverso"), ({1: -7, 258: -43, **cwt}, d[:47], None, "contenuto_fuori_forma"),
-                ({1: -7, 258: -16, **cwt}, d, None, "contenuto_fuori_forma"), ({1: -7, 258: -99, **cwt}, d, None, "contenuto_fuori_forma"),
-                ({1: -7, 258: -43, 3: "t", **cwt}, d, None, "contenuto_fuori_forma"), ({1: -7, **cwt}, b"doc", b"doc", "PASS"),
-                ({1: -7, **cwt}, b"doc", b"dox", "contenuto_diverso")):
+                ({1: -7, 258: -43, **cwt}, d, b"no", "content_differs"), ({1: -7, 258: -43, **cwt}, d[:47], None, "content_malformed"),
+                ({1: -7, 258: -16, **cwt}, d, None, "content_malformed"), ({1: -7, 258: -99, **cwt}, d, None, "content_malformed"),
+                ({1: -7, 258: -43, 3: "t", **cwt}, d, None, "content_malformed"), ({1: -7, **cwt}, b"doc", b"doc", "PASS"),
+                ({1: -7, **cwt}, b"doc", b"dox", "content_differs")):
             self.assertEqual(esito(statement(prot=prot, payload=payload), contenuto=dato), atteso, prot)
-        self.assertEqual(esito(statement(prot={1: -7, 258: [], **cwt}, payload=d)), "contenuto_fuori_forma")
+        self.assertEqual(esito(statement(prot={1: -7, 258: [], **cwt}, payload=d)), "content_malformed")
         self.assertEqual(esito(statement(prot={1: -7, 258: -44, **cwt}, payload=hashlib.sha512(b"doc").digest()), contenuto=b"doc"), "PASS")
         forme = []
         for prot, payload in (({1: -7, **cwt}, b"doc"), ({1: -7, 258: -43, **cwt}, d)):
@@ -404,14 +411,14 @@ class TestStatement(unittest.TestCase):
                                                    adesso=ORA).campi["statement"]["payload"]["form"])
         self.assertEqual(forme, ["attached", "compared", "hash, content not given", "hash, compared"])
         for x in ({258: -43}, {259: "t"}, {260: "u"}):
-            self.assertEqual(esito(statement(nonprot=x)), "contenuto_fuori_forma")
-        self.assertEqual(esito(statement(prot={1: -7, 258: -43, **cwt}, payload=d, nonprot={3: "t"})), "contenuto_fuori_forma")
+            self.assertEqual(esito(statement(nonprot=x)), "content_malformed")
+        self.assertEqual(esito(statement(prot={1: -7, 258: -43, **cwt}, payload=d, nonprot={3: "t"})), "content_malformed")
         staccato = statement(payload=None, sotto=b"doc")
         self.assertEqual([esito(staccato, contenuto=x) for x in (None, b"doc", b"no")],
-                         ["contenuto_assente", "PASS", "firma_statement_non_valida"])
+                         ["content_missing", "PASS", "firma_statement_non_valida"])
         busta = statement(prot={1: -7, 258: -43, **cwt}, payload=None, sotto=d)
         self.assertEqual([esito(busta, contenuto=x) for x in (None, b"doc", b"no")],
-                         ["contenuto_assente", "PASS", "firma_statement_non_valida"])
+                         ["content_missing", "PASS", "firma_statement_non_valida"])
 
 
 class TestKeys(unittest.TestCase):
@@ -437,7 +444,7 @@ class TestKeys(unittest.TestCase):
                   {**ed, -4: b"x"}, {**rsa_k, -1: n(q.n >> 8, 255)}, {**rsa_k, -3: b"d"}, {**rsa_k, -2: b"\1"},
                   {1: 3, -1: n(piccola.n, 256), -2: b"\1\0\1"}, {**akp, 3: -49}, {**akp, -2: b"s"}, {1: 7, -1: akp[-1]},
                   {**akp, -1: b"x"}):
-            with self.assertRaisesRegex(ValueError, "^chiavi_fuori_forma ", msg=repr(k)[:80]):
+            with self.assertRaisesRegex(ValueError, "^keys_malformed ", msg=repr(k)[:80]):
                 fo.carica_chiavi(cbor.dumps(k))
         def rsa_di(bit):
             q = rsa.generate_private_key(65537, bit).public_key()
@@ -463,15 +470,18 @@ class TestKeys(unittest.TestCase):
         self.assertEqual(con_alg.count(b"\x03\x28"), 1)
         self.assertRaises(ValueError, fo.carica_chiavi, con_alg.replace(b"\x03\x28", b"\x03\xf9\xc8\x80"))      # alg -9.0
         privata = EMITTENTE.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        ignota = b"0\x0a0\x05\x06\x03\x2a\x03\x04\x03\x01\0"             # a key of type 1.2.3.4
+        ignota = b"-----BEGIN PUBLIC KEY-----\n" + base64.encodebytes(ignota) + b"-----END PUBLIC KEY-----\n"
+        self.assertRaisesRegex(ValueError, "^keys_malformed a key this library does not support$", fo.carica_chiavi, pem(TS) + ignota)
         for file in (b"", b"x", privata, pem(TS) + b"x", pem(TS) + privata, b"\n-----BEGIN PUBLIC KEY-----\nAA\n-----END PUBLIC KEY-----"):
-            with self.assertRaisesRegex(ValueError, "^chiavi_fuori_forma "):
+            with self.assertRaisesRegex(ValueError, "^keys_malformed "):
                 fo.carica_chiavi(file)
 
 
 class Catena:
     """Root, intermediate, leaf made here; each argument alters one thing."""
     def __init__(self, chiave=None, ca_leaf_ku=None, inter=None, fino=ORA + 10 ** 7, san=None, estranea=None, lunghezza=None,
-                 inter_ku=None, vincoli=False, ancora=None, ca=None, eku=True, firme=("SHA256",) * 3, nome_foglia=()):
+                 inter_ku=None, vincoli=False, ancora=None, ca=None, eku=True, firme=("SHA256",) * 3, nome_foglia=(), estensioni=()):
         self.k = [chiave or ec.derive_private_key(21, ec.SECP256R1()), ec.derive_private_key(22, ec.SECP384R1()),
                   ec.derive_private_key(23, ec.SECP384R1())]
         if ca:                                           # the CA keys, and with them the hash of the signatures (None: Ed25519)
@@ -491,6 +501,8 @@ class Catena:
                 if eku:
                     b = b.add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CODE_SIGNING]), critical=False)
                 b = b.add_extension(x509.SubjectAlternativeName(san or [x509.DNSName("a.example")]), critical=True)
+                for e in estensioni:                     # (oid, value, critical)
+                    b = b.add_extension(x509.UnrecognizedExtension(x509.ObjectIdentifier(e[0]), e[1]), critical=e[2])
                 if estranea:
                     b = b.add_extension(x509.UnrecognizedExtension(x509.ObjectIdentifier("1.2.3.4"), b"\5\0"), critical=True)
             ku = ca_leaf_ku if i == 0 else inter_ku if i == 1 else None
@@ -526,24 +538,71 @@ class TestDidX509(unittest.TestCase):
                          ("::subject:CN:%FF", 0), ("::subject:CN:Leaf\n", 0), ("::issuer:CN:Leaf", 0),
                          ("::subject:cn:Leaf", 0), ("::name:dns:a.example", 0), ("::use:1.3.6.1.5.5.7.3.3", 0),
                          ("::eku:1.3.6.1.5.5.7.3.3:1", 0), ("::san:dns:a.example:b", 0)):
-            self.assertEqual(c.esito(c.did(p)), "PASS" if buono else "did_x509_non_valido", p)
-        for i, nome, atteso in ((1, "sha256", "PASS"), (2, "sha384", "PASS"), (2, "sha512", "PASS"), (0, "sha256", "did_x509_non_valido"),
-                                (2, "sha1", "did_x509_non_valido")):
+            self.assertEqual(c.esito(c.did(p)), "PASS" if buono else "did_x509_invalid", p)
+        for i, nome, atteso in ((1, "sha256", "PASS"), (2, "sha384", "PASS"), (2, "sha512", "PASS"), (0, "sha256", "did_x509_invalid"),
+                                (2, "sha1", "did_x509_invalid")):
             self.assertEqual(c.esito(c.did(i=i, h_nome=nome)), atteso)
-        self.assertEqual(c.esito(c.did() .replace(":0:", ":1:")), "did_x509_non_valido")
+        self.assertEqual(c.esito(c.did() .replace(":0:", ":1:")), "did_x509_invalid")
         senza = Catena(eku=False)
-        self.assertEqual((senza.esito(), senza.esito(senza.did("::eku:1.3.6.1.5.5.7.3.3"))), ("PASS", "did_x509_non_valido"))
+        self.assertEqual((senza.esito(), senza.esito(senza.did("::eku:1.3.6.1.5.5.7.3.3"))), ("PASS", "did_x509_invalid"))
         import ipaddress
         dn = x509.DirectoryName(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "x")] * 2))
         for kw, atteso in (({"san": [x509.DirectoryName(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "x")]))]}, "PASS"),
-                           ({"san": [dn]}, "did_x509_non_valido"), ({"nome_foglia": ("a",)}, "PASS"),
-                           ({"nome_foglia": ("a", "b")}, "did_x509_non_valido"),
-                           ({"san": [x509.IPAddress(ipaddress.ip_address("10.0.0.1"))]}, "did_x509_non_valido")):
+                           ({"san": [dn]}, "did_x509_invalid"), ({"nome_foglia": ("a",)}, "PASS"),
+                           ({"nome_foglia": ("a", "b")}, "did_x509_invalid"),
+                           ({"san": [x509.IPAddress(ipaddress.ip_address("10.0.0.1"))]}, "did_x509_invalid")):
             self.assertEqual(Catena(**kw).esito(), atteso, kw)       # what a certificate says and is not read is no PASS
+
+    def test_fulcio(self):
+        """The certificates of the vectors are others'; here one thing changes at a time, up to the answer."""
+        arco, s8 = "1.3.6.1.4.1.57264.1.", lambda b: b"\x0c" + bytes([len(b)]) + b
+        self.assertEqual(list(fo._FULCIO.values()), [arco + str(i) for i in range(8, 25)])
+        utente = lambda v, oid=arco + "7": x509.OtherName(x509.ObjectIdentifier(oid), v)   # noqa: E731
+        c = Catena(san=[utente(s8(b"al!x")), x509.DNSName("a.example")], estensioni=[
+            (arco + "1", b"https://old.example", False), (arco + "8", s8(b"https://new.example"), False),
+            (arco + "9", b"raw", False), (arco + "10", b"\x0c\x81\x80" + b"a" * 128, False), (arco + "11", b"\x0c\x81\x7f" + b"a" * 127, False),
+            (arco + "12", b"\x0c\x82\x01\x00" + b"b" * 256, False), (arco + "13", b"\x0c\x82\x00\x80" + b"a" * 128, False),
+            (arco + "14", s8(b"x") + b"\0", False), (arco + "15", b"\x0c", False), (arco + "16", b"", False), (arco + "17", s8(b""), False),
+            (arco + "18", s8(b"\xff"), False), (arco + "19", b"\x0c\xff", False), (arco + "20", b"\x16\x01x", False),
+            (arco + "21", b"\x0c\x80x\0\0", False), (arco + "22", s8(b"a%2F"), False)])
+        for p, buono in (("fulcio-issuer:old.example", 1), ("fulcio-issuer:https%3A%2F%2Fold.example", 0), ("fulcio-issuer:new.example", 0),
+                         ("fulcio-issuer:old.example:x", 0), ("fulcio:issuer:https%3A%2F%2Fnew.example", 1), ("fulcio:issuer:new.example", 0),
+                         ("fulcio:issuer", 0), ("fulcio:issuer:x:y", 0), ("fulcio:Issuer:x", 0), ("fulcio:build-signer-uri:raw", 0),
+                         ("fulcio:build-signer-digest:" + "a" * 128, 1), ("fulcio:runner-environment:" + "a" * 127, 0),
+                         ("fulcio:source-repository-uri:" + "b" * 256, 1), ("fulcio:source-repository-digest:" + "a" * 128, 0),
+                         ("fulcio:source-repository-ref:x", 0), ("fulcio:source-repository-identifier:x", 0),
+                         ("fulcio:source-repository-owner-uri:x", 0), ("fulcio:source-repository-owner-identifier:x", 0),
+                         ("fulcio:build-config-uri:%FF", 0), ("fulcio:build-config-uri:%EF%BF%BD", 0), ("fulcio:build-config-digest:x", 0),
+                         ("fulcio:build-trigger:x", 0), ("fulcio:run-invocation-uri:x", 0),
+                         ("fulcio:source-repository-visibility-at-signing:a%252F", 1),
+                         ("fulcio:source-repository-visibility-at-signing:a%2F", 0), ("fulcio:deployment-environment:x", 0),
+                         ("san:othername:" + arco + "7:al%21x", 1), ("san:othername:" + arco + "7:al", 0), ("san:othername:al%21x", 0),
+                         ("san:dns:" + arco + "7:al%21x", 0), ("san:othername:" + arco + "07:al%21x", 0), ("san:dns:a.example", 1),
+                         ("fulcio:issuer:https%3A%2F%2Fnew.example::fulcio-issuer:old.example", 1),
+                         ("fulcio:issuer:https%3A%2F%2Fnew.example::fulcio-issuer:new.example", 0)):
+            self.assertEqual(c.esito(c.did("::" + p)), "PASS" if buono else "did_x509_invalid", p)
+        senza = Catena()
+        for p in ("fulcio-issuer:x", "fulcio:issuer:x"):
+            self.assertEqual(senza.esito(senza.did("::" + p)), "did_x509_invalid")
+        for san in (utente(b"\x16\x04al!x"), utente(s8(b"\xff")), utente(s8(b"x"), arco + "8"), utente(s8(b"x"), "1.2.3")):
+            self.assertEqual(Catena(san=[san, x509.DNSName("a.example")]).esito(), "did_x509_invalid")
+        for oid in (arco + "1", arco + "8", arco + "24"):
+            self.assertEqual(Catena(estensioni=[(oid, s8(b"x"), True)]).esito(), "x5chain_invalid")
+
+    def test_what_is_not_applied(self):
+        """Not supported is not invalid, and what can be proved wrong is said first."""
+        for kw in ({"estranea": True}, {"vincoli": True}):
+            c = Catena(**kw)
+            self.assertEqual(c.esito(), "x5chain_not_supported")
+            self.assertEqual(c.esito(c.did("::subject:CN:x")), "did_x509_invalid")
+            self.assertEqual(c.esito(adesso=ORA + 10 ** 9, receipt=lambda v: receipt1(v, {1: -35, 395: 1})), "x5chain_invalid")
+            self.assertEqual(c.esito(x5t=7), "x5chain_invalid")
+            c.k[0] = ec.derive_private_key(41, ec.SECP256R1())
+            self.assertEqual(c.esito(), "firma_statement_non_valida")
 
     def test_chain(self):
         c, altra = Catena(), Catena(chiave=ec.derive_private_key(31, ec.SECP256R1()))
-        no = "x5chain_non_valida"
+        no = "x5chain_invalid"
         for catena, atteso in ((c.der, "PASS"), (c.der[:1], no), (c.der[0], no), ([], no), ([c.der[0], c.der[2]], no),
                                (c.der[::-1], no), (c.der + [b"x"], no), ([*c.der[:2], c.der[1]], no), (c.der[:2] + [7], no), (7, no),
                                (c.der + c.der[2:] * 8, no), (c.der + c.der[2:] * 7, "PASS")):
@@ -552,10 +611,10 @@ class TestDidX509(unittest.TestCase):
         self.assertEqual(c.esito(catena=[altra.der[0]] + c.der[1:]), "firma_statement_non_valida")
         for kw, atteso in (({"ca_leaf_ku": "sign"}, "PASS"), ({"ca_leaf_ku": "cert"}, no), ({"inter": False}, no),
                            ({"inter_ku": "cert"}, "PASS"), ({"inter_ku": "sign"}, no), ({"lunghezza": 1}, "PASS"), ({"lunghezza": 0}, no),
-                           ({"estranea": True}, no), ({"inter": "nothing"}, no), ({"firme": ("SHA3_256", "SHA256", "SHA256")}, no),
+                           ({"inter": "nothing"}, no), ({"firme": ("SHA3_256", "SHA256", "SHA256")}, no),
                            ({"firme": ("SHA256", "SHA3_256", "SHA256")}, no), ({"firme": ("SHA512", "SHA384", "SHA3_256")}, "PASS"),
                            ({"ca": [ed25519.Ed25519PrivateKey.from_private_bytes(bytes([i]) * 32) for i in (1, 2)], "firme": (None,) * 3}, "PASS"),
-                           ({"vincoli": True}, no), ({"ancora": ec.derive_private_key(40, ec.SECP384R1())}, no)):
+                           ({"ancora": ec.derive_private_key(40, ec.SECP384R1())}, no)):
             self.assertEqual(Catena(**kw).esito(), atteso, kw)
         for k, alg in ((ed25519.Ed25519PrivateKey.from_private_bytes(b"\1" * 32), -19), (mldsa.MLDSA65PrivateKey.from_seed_bytes(b"\1" * 32), -49),
                        (rsa.generate_private_key(65537, 2048), -37)):
@@ -572,17 +631,17 @@ class TestDidX509(unittest.TestCase):
         scaduta = Catena(fino=ORA + 100)
         dopo = lambda t: lambda v: receipt1(v, {1: -35, 395: 1, 15: {1: "l", 2: "s", 6: t}})   # noqa: E731
         senza = lambda v: receipt1(v, {1: -35, 395: 1})   # noqa: E731
-        for t, atteso in ((ORA + 100, "PASS"), (ORA + 101, "x5chain_non_valida"), (ORA - 10 ** 7, "PASS")):
+        for t, atteso in ((ORA + 100, "PASS"), (ORA + 101, "x5chain_invalid"), (ORA - 10 ** 7, "PASS")):
             self.assertEqual(scaduta.esito(receipt=dopo(t)), atteso)
-        for r, adesso, atteso in ((receipt1, ORA + 10 ** 6, "PASS"), (dopo(ORA + 101), ORA, "x5chain_non_valida"),
-                                  (dopo(ORA - 10 ** 7 - 1), ORA, "x5chain_non_valida"), (dopo("x"), ORA, "PASS"),
-                                  (senza, ORA, "PASS"), (senza, ORA + 101, "x5chain_non_valida")):
+        for r, adesso, atteso in ((receipt1, ORA + 10 ** 6, "PASS"), (dopo(ORA + 101), ORA, "x5chain_invalid"),
+                                  (dopo(ORA - 10 ** 7 - 1), ORA, "x5chain_invalid"), (dopo("x"), ORA, "PASS"),
+                                  (senza, ORA, "PASS"), (senza, ORA + 101, "x5chain_invalid")):
             self.assertEqual(scaduta.esito(receipt=r, adesso=adesso), atteso)
         # the time of a receipt that was not checked is nobody's
         kid = lambda v: receipt1(v, {1: -35, 4: b"other", 395: 1, 15: {1: "l", 2: "s", 6: ORA}})   # noqa: E731
         did = scaduta.did()
         s = statement(scaduta.k[0], {1: -7, 15: {1: did, 2: "s"}, 33: scaduta.der}, receipt=(kid, dopo(ORA + 101)))
-        self.assertEqual(esito(s, did=did, chiavi_issuer=None), "x5chain_non_valida")
+        self.assertEqual(esito(s, did=did, chiavi_issuer=None), "x5chain_invalid")
 
 
 class TestCommandLine(unittest.TestCase):

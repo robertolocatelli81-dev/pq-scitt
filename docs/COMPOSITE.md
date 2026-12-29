@@ -50,7 +50,7 @@ not for COSE. Two exports with registered numbers instead of one composite: `doc
    | 1 | -65556 | rule 1 and rule 2 of this document | 0.4.0 |
    | 2 | -48 | ML-DSA-44, empty context (RFC 9964): 1312-byte key, 2420-byte signature | 0.6.0 |
    | 2 | -50 | ML-DSA-87, empty context (RFC 9964): 2592-byte key, 4627-byte signature | 0.6.0 |
-   | 2 | -51 | ESP384, ECDSA on P-384 with SHA-384 (RFC 9864): the key is the uncompressed point (97 bytes), the signature `r` and `s`, 48 bytes each, with low `s` as in rule 2 (`firma_ecdsa_s_alta`) | 0.6.0 |
+   | 2 | -51 | ESP384, ECDSA on P-384 with SHA-384 (RFC 9864): the key is the uncompressed point (97 bytes), the signature `r` and `s`, 48 bytes each, with low `s` as in rule 2 (`ecdsa_high_s`) | 0.6.0 |
 
    An entry is never changed or removed. An export under `omega-scitt/1` or `omega-scitt/2` that carries -65556 means
    rule 1 for as long as these profiles are read. A version older than a row refuses its number (`alg_non_atteso`). Keys

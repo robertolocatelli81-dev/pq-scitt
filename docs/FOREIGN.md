@@ -50,13 +50,18 @@ method version 0 (microsoft/did-x509, a draft of its authors, commit 38405b99).
    bytes; whether it checked the issuer is its policy.
 10. `--issuer DID`: `iss` must be exactly that did:x509, `x5chain` (label 33, protected) an array of 2 to 10 certificates, leaf first,
    each signed by the next. Every certificate is valid at the earliest `iat` of the verified receipts, or now when none
-   states one; no critical extension outside basicConstraints, keyUsage, extKeyUsage and subjectAltName, and no name
-   constraints; SHA-256, SHA-384 or SHA-512; keys as in rule 3. Issuers are CAs with keyCertSign and hold their path
+   states one; SHA-256, SHA-384 or SHA-512; keys as in rule 3. Issuers are CAs with keyCertSign and hold their path
    length; the leaf, when it has a keyUsage, has digitalSignature. `x5t` (label 34), when there, is the hash of the leaf.
-   The time comes from the log: who holds the log's key chooses it. **Revocation is not checked** (no CRL, no OCSP).
+   Name constraints, and a critical extension outside basicConstraints, keyUsage, extKeyUsage and subjectAltName, are not
+   applied by this verifier: `x5chain_not_supported`, which says that nothing was found wrong and that the issuer is not
+   established; a chain, a DID or a signature that is wrong is said first. The time comes from the log: who holds the log's key chooses it. **Revocation is not checked** (no CRL, no OCSP).
 11. The DID: the fingerprint is that of a certificate above the leaf, and every predicate holds for the leaf. `subject`,
-   `san` (email, dns, uri) and `eku` are read. The Fulcio predicates and `san:othername` are refused with that reason, and so
-   is a DID URL (`#`, `?`, `/`).
+   `san` (email, dns, uri and the registered `othername`, the Fulcio username 1.3.6.1.4.1.57264.1.7), `eku`,
+   `fulcio-issuer` (extension .1, raw UTF-8) and the 17 fields of `fulcio` (.8 to .24, one DER UTF8String each) are read as the
+   specification fixes them: compared exactly, a selected extension that is absent or malformed is a refusal, a critical one of
+   that arc refuses the chain. Any other predicate, field or type of alternative name is `did_x509_invalid`, and so is
+   a DID URL (`#`, `?`, `/`). A `fulcio` field other than `issuer` means something only beside `fulcio:issuer`: the
+   specification asks for both, and this verifier does not add it to the DID you give.
 
 ## Content
 
@@ -80,4 +85,4 @@ On 2026-12-29, with `tests/test_foreign.py` (files of others: see `NOTICE`):
 | microsoft/scitt-ccf-ledger, a statement registered in Microsoft's ledger `esrp-cts-cp.confidential-ledger.azure.com` and one of a test ledger | both PASS, issuer checked |
 | the 5 altered copies of that repository | all refused, for the alteration each one has |
 | scitt-cose v1, 5 cases | 2 valid PASS, 3 invalid refused; for `fail-unsupported-vds` the reason differs: that suite expects vds 2 to be unknown, here it is read and the proof has not its form |
-| did:x509, 227 cases of its repository (not copied here: the CI job `foreign` downloads them) | 120 invalid all refused; of 107 valid 19 accepted, 88 refused: 84 use Fulcio predicates, `san:othername` or certificates made for them, 4 use what rules 10 and 11 refuse |
+| did:x509, 227 cases of its repository (not copied here: the CI job `foreign` downloads them) | 120 invalid all refused; of 107 valid 102 accepted, 5 refused: name constraints and critical certificate policies (`x5chain_not_supported`), two DID URLs with a fragment (`did_x509_invalid`), a leaf with keyAgreement only, which may not sign a statement (`x5chain_invalid`) |

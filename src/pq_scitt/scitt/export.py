@@ -600,19 +600,19 @@ def aggiungi_receipt(statement: bytes, rcpt: bytes) -> bytes:
 def esporta(righe: Sequence[dict], *, nome: str, formato: str, issuer: Firmatario, ts: Firmatario,
             politica: Firmatario, iss_issuer: str, iss_ts: str, payload: str = "chiaro", versione: int = 1,
             validita: Optional[dict] = None, revocate: Sequence[str] = (), adesso: Optional[int] = None,
-            sali_gemella: Optional[Sequence[bytes]] = None) -> dict:
+            twin_salts: Optional[Sequence[bytes]] = None) -> dict:
     """Returns {'radice', 'tree_size', 'sub', 'statements' (leaves), 'transparent' (list of bytes), 'politica', 'sali'}.
     Leaf 0 is the policy; line i of the ledger is leaf i+1. payload: 'chiaro' (the whole line) or
     'riservato': in version 1 only the link idx/prev_hash/self_hash (amendment 6b, NOT confidential against
     predictable ledgers), in version 2 {idx, impegno} with a 32-byte salt per line (amendment 10; the salts are in
     'sali' and do NOT go into the export). Version 2: validita = {'issuer'|'ts'|'politica': (dal, fino)} in UTC seconds,
-    revocate = hex kids, adesso = iat of all signatures (default: clock). sali_gemella: in /2 riservato, the salts of
+    revocate = hex kids, adesso = iat of all signatures (default: clock). twin_salts: in /2 riservato, the salts of
     the twin export of the same lines (docs/PAIR.md, rule 5), one per line."""
     if versione not in VERSIONI or type(versione) is not int:
         raise ExportError("allowed versione: 1, 2")
     if versione == 1 and (validita is not None or tuple(revocate) or adesso is not None):
         raise ExportError("validita, revocate and adesso exist only in version 2")
-    if sali_gemella is not None and (versione != 2 or payload != "riservato" or len(sali_gemella) != len(righe)):
+    if twin_salts is not None and (versione != 2 or payload != "riservato" or len(twin_salts) != len(righe)):
         raise ExportError("the salts of the twin: version 2 riservato only, one per line")
     if formato not in CTY_DI_FORMATO:
         raise ExportError("allowed formato: " + ", ".join(CTY_DI_FORMATO))
@@ -636,7 +636,7 @@ def esporta(righe: Sequence[dict], *, nome: str, formato: str, issuer: Firmatari
     iat, sali = None, None
     if versione == 2:
         iat, revocate = _controlla_chiavi_v2(validita, revocate, adesso, issuer, ts, politica)
-    cty, contenuti, sali, catena = _payload_righe(righe, formato, payload, versione, list(sali_gemella or ()))
+    cty, contenuti, sali, catena = _payload_righe(righe, formato, payload, versione, list(twin_salts or ()))
     doc_politica = {
         "profilo": PROFILO,
         "regola": "registra solo Signed Statement firmate da una ancora elencata, con alg uguale a quello "
@@ -954,8 +954,8 @@ def _main(argv=None) -> int:
                description="Exports a hash-chained JSONL ledger as SCITT Transparent Statements. "
                "The ledger is only read. Keys: three URIs (file:/pkcs11:/awskms:/awskms-http:/"
                "vault:/nethsm:/awskms-mldsa65:) or --effimere (the private keys are not saved).")
-    p.add_argument("registro")
-    p.add_argument("uscita")
+    p.add_argument("registro", metavar="ledger")
+    p.add_argument("uscita", metavar="output")
     p.add_argument("--nome", required=True)
     p.add_argument("--formato", choices=tuple(CTY_DI_FORMATO), default="ops")
     p.add_argument("--payload", choices=MODI_PAYLOAD, required=True,
@@ -973,13 +973,13 @@ def _main(argv=None) -> int:
     p.add_argument("--versione", type=int, choices=VERSIONI,
                    help="2 (default): iat, validity and revoked kids; riservato with a salt per line. 1: old format")
     for ruolo in RUOLI:
-        p.add_argument("--validita-" + ruolo, metavar="DAL/FINO",
+        p.add_argument("--validita-" + ruolo, metavar="FROM/TO",
                        help="version 2: YYYY-MM-DDTHH:MM:SSZ/YYYY-MM-DDTHH:MM:SSZ, at most 366 days")
     p.add_argument("--revocata", action="append", default=[], metavar="KID", help="version 2: revoked kid (repeatable)")
     p.add_argument("--sali",
                    help="version 2 riservato: NEW file (0600) for salts, outside the output")
-    p.add_argument("--estendi", metavar="CARTELLA",
-                   help="extends the export in CARTELLA with the new lines and writes consistenza.json (amendment 11)")
+    p.add_argument("--estendi", metavar="DIR",
+                   help="extends the export in DIR with the new lines and writes consistenza.json (amendment 11)")
     p.add_argument("--sali-precedenti",
                    help="/2 riservato: with --estendi, the salts of the previous export; otherwise those of the twin "
                    "export of the same ledger, used again (docs/PAIR.md)")
@@ -1044,7 +1044,7 @@ def _main(argv=None) -> int:
                 else:
                     validita[ruolo] = _intervallo(testo)
             opz = dict(versione=2, validita=validita, revocate=list(a.revocata), adesso=adesso,
-                       sali_gemella=None if a.sali_precedenti is None else leggi_sali(a.sali_precedenti))
+                       twin_salts=None if a.sali_precedenti is None else leggi_sali(a.sali_precedenti))
         elif a.payload == "riservato":
             stampa("WARNING format 1: riservato is NOT confidential against predictable ledgers: "
                   "a guessed line is confirmed by its hash")

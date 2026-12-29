@@ -7,17 +7,17 @@ values of `--alg`. The composite signature keeps its private-use number.
 
 - New command `pq-scitt verify-statement`: verifies a Transparent Statement made by another implementation, offline, with
   keys you give. Receipts of RFC 9942 (RFC9162_SHA256) and of the CCF ledger (draft-ietf-scitt-receipts-ccf-profile-08);
-  issuer by did:x509 (version 0; `subject`, `san` and `eku`) with its whole certificate chain, by a key, or left out with the
-  verdict `RECEIPT_ONLY`; ECDSA, RSA-PSS, Ed25519 and ML-DSA; hash envelope of RFC 9995. A receipt that cannot be judged is
-  in the answer as `not_checked`, one that is wrong refuses the statement. Not checked: certificate revocation; Fulcio
-  predicates are refused. Rules and measurements: `docs/FOREIGN.md`. 0.5.0 has no way to read these files. Tests:
-  `tests/test_foreign.py`, with files of microsoft/scitt-ccf-ledger and scitt-cose (`NOTICE`) and the 227 did:x509 vectors,
-  which the CI job `foreign` downloads.
+  issuer by did:x509 (version 0, all its predicates, those of Fulcio included) with its whole certificate chain, by a key,
+  or left out with the verdict `RECEIPT_ONLY`; ECDSA, RSA-PSS, Ed25519 and ML-DSA; hash envelope of RFC 9995. A receipt that
+  cannot be judged is in the answer as `not_checked`, one that is wrong refuses the statement. A chain with an extension this
+  verifier does not apply is `x5chain_not_supported`, not invalid. Not checked: certificate revocation. Rules and
+  measurements: `docs/FOREIGN.md`. 0.5.0 has no way to read these files. Tests: `tests/test_foreign.py`, with files of
+  microsoft/scitt-ccf-ledger and scitt-cose (`NOTICE`) and the 227 did:x509 vectors, which the CI job `foreign` downloads.
 - `pq-scitt export` and `verify`: ML-DSA-44 (-48), ML-DSA-87 (-50) and ECDSA P-384 with SHA-384 (-51, ESP384, with low `s`:
-  `firma_ecdsa_s_alta`), table version 2 of `docs/COMPOSITE.md`. Keys from `file:` or `--effimere`, not from a KMS or HSM.
+  `ecdsa_high_s`), table version 2 of `docs/COMPOSITE.md`. Keys from `file:` or `--effimere`, not from a KMS or HSM.
   0.5.0 refuses these numbers.
-- `pq-scitt verify --gemella`: two exports of one ledger, one under a classical algorithm and one under ML-DSA, both with
-  numbers of the IANA registry, accepted only when both verify and hold the same lines (`gemella_diversa`). Rules, limits
+- `pq-scitt verify --twin`: two exports of one ledger, one under a classical algorithm and one under ML-DSA, both with
+  numbers of the IANA registry, accepted only when both verify and hold the same lines (`twin_differs`). Rules, limits
   and what ETSI TS 119 312 V2.2.1 recommends: `docs/PAIR.md`. `export --sali-precedenti` without `--estendi` takes the
   salts of the twin (0.5.0: usage error). Tests: `tests/test_pair.py`.
 - `docs/COMPOSITE.md` cites ETSI TS 119 312 V2.2.1 (December 2026) in place of V2.1.1.

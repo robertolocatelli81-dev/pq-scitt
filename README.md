@@ -22,7 +22,7 @@ statements and receipts of others:
   proofs in the receipts (RFC 9942), and verify an export with a closed verifier. Algorithms: Ed25519 (-19, RFC 9864),
   EdDSA (-8, interop mode; marked Deprecated in the IANA COSE Algorithms registry by RFC 9864), ML-DSA-65 (-49, RFC 9964); since 0.4.0 the composite ML-DSA-65 + ECDSA P-384 of RFC 10073 under the private-use
   number -65556 (`docs/COMPOSITE.md`); since 0.6.0 ML-DSA-44 (-48), ML-DSA-87 (-50) and ECDSA P-384 (-51), and the check of
-  two exports of one ledger, one classical and one ML-DSA, as a pair (`--gemella`, `docs/PAIR.md`). Profile 2 adds a signed issue time, key validity windows,
+  two exports of one ledger, one classical and one ML-DSA, as a pair (`--twin`, `docs/PAIR.md`). Profile 2 adds a signed issue time, key validity windows,
   revoked key ids, per-entry salted commitments and RFC 9162 consistency proofs between two exports.
 - `pq_scitt.scitt.foreign` (`pq-scitt verify-statement`, since 0.6.0): verifies a Transparent Statement that another
   implementation made: its receipts (RFC 9942 with RFC9162_SHA256, and those of the CCF ledger,
@@ -52,7 +52,7 @@ statements and receipts of others:
   macOS and Windows. On Windows the DLLs a PKCS#11 module depends on must sit in the module's folder or in a folder
   listed in `PQ_PKCS11_DLL_DIRS` (Python does not search `PATH` for them).
 
-Comments, docstrings and messages are in English. Some **stable identifiers are Italian words** and stay as they are,
+Comments, docstrings and messages are in English. Some **stable identifiers are Italian words** and stay as they are (the ones added since 0.6.0 are English),
 because they are part of the API or of the formats: reason codes (for example `kid_ignoto` = unknown kid,
 `firma_receipt_non_valida` = invalid receipt signature, `catena_riga_non_valida` = invalid chain row), command-line
 options and values (`--nome` name, `--effimere` ephemeral keys, `--revocata` revoked kid, `--payload chiaro|riservato`
@@ -103,7 +103,7 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
 | RFC 9162 Merkle tree roots for 1 to 8 leaves, transparency-dev/merkle vectors | equal | `python -m unittest test_scitt.TestRoundTrip.test_vettori_rfc6962` |
 | Certification paths of a time-stamp token against x509-limbo, 9810 cases (2026-12-24; the 42 MB suite is not in the repository, the CI job `limbo` downloads it) | 28 cases use inputs this verifier does not have (CRL, a depth asked by the caller); 8838 of the other 9782 answered as x509-limbo expects; the other 944 are listed by kind, with the reason, in `tests/test_limbo.py` | `PQ_LIMBO=limbo.json python -m unittest test_limbo` |
 | Statements of others (2026-12-29): microsoft/scitt-ccf-ledger, 2 good and 5 altered; scitt-cose v1, 2 good and 3 bad | the 4 good PASS, the 8 others refused | `python -m unittest test_foreign` |
-| did:x509 test vectors of microsoft/did-x509, 227 cases (2026-12-29; the CI job `foreign` downloads them) | the 120 invalid refused; of the 107 valid 19 accepted and 88 refused (84 with Fulcio predicates, `san:othername` or their certificates, which are not read; the others in `docs/FOREIGN.md`) | `PQ_DIDX509=test-vectors.json python -m unittest test_foreign` |
+| did:x509 test vectors of microsoft/did-x509, 227 cases (2026-12-29; the CI job `foreign` downloads them) | the 120 invalid refused; of the 107 valid 102 accepted and 5 refused: 2 with an extension this verifier does not apply (`x5chain_not_supported`), 2 where the DID is a DID URL, 1 whose leaf may not sign (`docs/FOREIGN.md`) | `PQ_DIDX509=test-vectors.json python -m unittest test_foreign` |
 | AWS SigV4 signing key, AWS's published test vector | equal | `python -m unittest test_kms_http` |
 
   Only two ACVP vectors and one parameter set are in the repository: this is a check of the signing interface, not
@@ -207,7 +207,7 @@ microsoft/scitt-ccf-ledger, gives `PASS` with the keys kept beside it.
 pq-scitt export ledger.jsonl a --nome demo --payload chiaro --effimere --alg -51
 pq-scitt export ledger.jsonl b --nome demo --payload chiaro --effimere --alg -50
 pq-scitt verify a --alg -51 --ts-pub "$TS_A" --politica-pub "$POL_A" \
-    --gemella b --gemella-alg -50 --gemella-ts-pub "$TS_B" --gemella-politica-pub "$POL_B"
+    --twin b --twin-alg -50 --twin-ts-pub "$TS_B" --twin-policy-pub "$POL_B"
 ```
 
 Both exports must verify and hold the same lines. An export does not say that it has a twin: ask for the pair
