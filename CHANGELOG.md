@@ -27,6 +27,10 @@ values of `--alg` and the time-stamp tokens of the first entry below. The compos
   extension of the token.
 - Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.11.0 (commit 75eebba), copied by its `nucleo_sync.py`.
 
+- `pq-scitt verify-statement`, before its first release: the `iat` of a receipt that is not a time (a text, a negative
+  number, null) or is a floating-point number, which RFC 8392 §2 admits, was read as no `iat`, and the certificates of
+  the issuer were judged now and not when the log says it registered the statement. Now a floating-point time is used
+  (its fraction dropped) and anything else is `cwt_fuori_profilo` (`docs/FOREIGN.md`, rule 8).
 - New command `pq-scitt verify-statement`: verifies a Transparent Statement made by another implementation, offline, with
   keys you give. Receipts of RFC 9942 (RFC9162_SHA256) and of the CCF ledger (draft-ietf-scitt-receipts-ccf-profile-08);
   issuer by did:x509 (version 0, all its predicates, those of Fulcio included) with its whole certificate chain, by a key,

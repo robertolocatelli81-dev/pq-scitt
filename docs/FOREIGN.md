@@ -41,7 +41,9 @@ method version 0 (microsoft/did-x509, a draft of its authors, commit 38405b99).
    sizes of the draft, the data hash equal to the SHA-256 of the entry of rule 6, the path folded as the draft says. Every
    inclusion and consistency proof of the receipt must lead to one root. The payload must be detached.
 8. With `--ts-iss NAME` every verified receipt must have that `iss`. Without it, a receipt without CWT Claims is accepted:
-   the key that verified it is the identity of the log.
+   the key that verified it is the identity of the log. An `iat`, when the receipt has one, is a time (RFC 8392 §2: an
+   integer or a floating-point number, here from 0 to the end of the year 9999; a fraction is dropped): anything else
+   is `cwt_fuori_profilo`, not «no time», because rule 10 would then judge the certificates now.
 
 ## Issuer
 
@@ -85,4 +87,4 @@ On 2026-12-29, with `tests/test_foreign.py` (files of others: see `NOTICE`):
 | microsoft/scitt-ccf-ledger, a statement registered in Microsoft's ledger `esrp-cts-cp.confidential-ledger.azure.com` and one of a test ledger | both PASS, issuer checked |
 | the 5 altered copies of that repository | all refused, for the alteration each one has |
 | scitt-cose v1, 5 cases | 2 valid PASS, 3 invalid refused; for `fail-unsupported-vds` the reason differs: that suite expects vds 2 to be unknown, here it is read and the proof has not its form |
-| did:x509, 227 cases of its repository (not copied here: the CI job `foreign` downloads them) | 120 invalid all refused; of 107 valid 102 accepted, 5 refused: name constraints and critical certificate policies (`x5chain_not_supported`), two DID URLs with a fragment (`did_x509_invalid`), a leaf with keyAgreement only, which may not sign a statement (`x5chain_invalid`) |
+| did:x509, 227 cases of its repository (not copied here: the CI job `foreign` downloads them) | 120 invalid all refused: 115 found wrong, 5 as `x5chain_not_supported` (name constraints and an unknown critical extension, which this verifier does not apply, so it cannot say that they are violated); of 107 valid 102 accepted, 5 refused: name constraints and critical certificate policies (`x5chain_not_supported`), two DID URLs with a fragment (`did_x509_invalid`), a leaf with keyAgreement only, which may not sign a statement (`x5chain_invalid`) |

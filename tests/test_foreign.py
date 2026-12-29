@@ -10,6 +10,7 @@ import itertools
 import json
 import os
 import random
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -320,10 +321,13 @@ class TestStatement(unittest.TestCase):
                           ("verified", None, ORA, b"log-key".hex())])
         e = fo.verifica_statement(statement(receipt=(ignote["kid"],)), chiavi_ts=chiavi(TS), adesso=ORA)
         self.assertEqual(e.dettaglio, "no receipt verified: receipt 1: no key given with kid " + b"other".hex())
-        for t, atteso in ((0, 0), (-1, None), ("x", None)):
+        for t, atteso in ((0, 0), (-1, "cwt_fuori_profilo"), ("x", "cwt_fuori_profilo")):
             e = fo.verifica_statement(statement(receipt=(lambda v: receipt1(v, {1: -35, 395: 1, 15: {1: "l", 2: "s", 6: t}}),)),   # noqa: B023
                                       chiavi_ts=chiavi(TS), adesso=ORA)
-            self.assertEqual((e.campi["receipts"][0]["iat"], e.campi["receipts"][0]["kid"]), (atteso, None))
+            if atteso == 0:
+                self.assertEqual((e.campi["receipts"][0]["iat"], e.campi["receipts"][0]["kid"]), (0, None))
+            else:                        # up to c00b0df an iat that is not a time was read as no iat
+                self.assertEqual((e.ok, e.motivo), (False, atteso))
         nullo = statement(receipt=(lambda v: receipt1(v, {1: -35, 395: 1, 15: None}),))
         self.assertEqual(esito(nullo), "cwt_fuori_profilo")
         # the key of the issuer: by kid, or the only one; two keys without a kid and a message without one = no choice
@@ -457,7 +461,8 @@ class TestKeys(unittest.TestCase):
         ns, es = rsa_k[-1], rsa_k[-2]
         for k in ({1: 3, -1: list(ns), -2: es}, {1: 3, -1: ns, -2: list(es)}, {1: 3, -1: b"\0" * 769 + ns, -2: es},
                   {1: 3, -1: ns, -2: b"\0" * 30 + es}, {**ec2, -2: ec2[-2] + ec2[-3][:1], -3: ec2[-3][1:]}, {**ed, 1: True},
-                  {**ec2, -3: list(ec2[-3])}, {**akp, -1: list(akp[-1][:9])}):
+                  {**ec2, -3: list(ec2[-3])}, {**akp, -1: list(akp[-1][:9])}, {**ec2, -1: 8}, {**ec2, -2: "a" * 32},
+                  {**ec2, -2: list(ec2[-2])}):
             with self.assertRaisesRegex(ValueError, "out of form|outside the list|without an ML-DSA", msg=repr(k)[:60]):
                 fo.carica_chiavi(cbor.dumps(k))
         self.assertEqual(len(fo.carica_chiavi(cbor.dumps({1: 3, -1: b"\0" * 768 + ns, -2: b"\0" * 29 + es}))), 1)   # the bounds
@@ -639,9 +644,25 @@ class TestDidX509(unittest.TestCase):
         for t, atteso in ((ORA + 100, "PASS"), (ORA + 101, "x5chain_invalid"), (ORA - 10 ** 7, "PASS")):
             self.assertEqual(scaduta.esito(receipt=dopo(t)), atteso)
         for r, adesso, atteso in ((receipt1, ORA + 10 ** 6, "PASS"), (dopo(ORA + 101), ORA, "x5chain_invalid"),
-                                  (dopo(ORA - 10 ** 7 - 1), ORA, "x5chain_invalid"), (dopo("x"), ORA, "PASS"),
+                                  (dopo(ORA - 10 ** 7 - 1), ORA, "x5chain_invalid"),
                                   (senza, ORA, "PASS"), (senza, ORA + 101, "x5chain_invalid")):
             self.assertEqual(scaduta.esito(receipt=r, adesso=adesso), atteso)
+        # an iat that is not a time is not read as «no time» (RFC 8392 §2: an integer or a floating-point number)
+        for iat in ("x", True, -1, [ORA], None, 253402300800, {}):
+            self.assertEqual(scaduta.esito(receipt=dopo(iat)), "cwt_fuori_profilo", iat)
+
+        def virgola(t):                                   # the same receipt with iat as a float of 64 bits
+            def r(voce):
+                altro = h(b"\1" + h(b"\0a") + h(b"\0b"))
+                p = cbor.dumps({1: -35, 395: 1, 15: {1: "l", 2: "s", 6: 0}})
+                p = p.replace(b"\x02\x61s\x06\x00", b"\x02\x61s\x06\xfb" + struct.pack(">d", t))
+                m = cbor.dumps(["Signature1", p, b"", h(b"\1" + altro + h(b"\0" + voce))])
+                return cbor.dumps(cbor.Tag(18, [p, {396: {-1: [cbor.dumps([3, 2, [altro]])]}}, None, firma(TS, -35, m)]))
+            return r
+        for t, atteso in ((ORA + 100.0, "PASS"), (ORA + 100.9, "PASS"), (ORA + 101.0, "x5chain_invalid"), (ORA - 1e7 - 0.5, "x5chain_invalid"),
+                          (-0.5, "cwt_fuori_profilo"), (float("nan"), "cwt_fuori_profilo"), (float("inf"), "cwt_fuori_profilo"),
+                          (253402300800.0, "cwt_fuori_profilo")):
+            self.assertEqual(scaduta.esito(receipt=virgola(t)), atteso, t)
         # the time of a receipt that was not checked is nobody's
         kid = lambda v: receipt1(v, {1: -35, 4: b"other", 395: 1, 15: {1: "l", 2: "s", 6: ORA}})   # noqa: E731
         did = scaduta.did()

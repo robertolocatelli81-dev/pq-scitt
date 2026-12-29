@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -341,9 +342,13 @@ def _receipt(dati, foglia: bytes, chiavi: List[Chiave], voce: str, iss_ts: Optio
     if iss_ts is not None and cwt[sx.CWT_ISS] != iss_ts:
         raise _Rifiuto("iss_differs", cosa)
     iat = cwt.get(sx.CWT_IAT)
+    # RFC 8392 §2: a NumericDate, integer or floating-point. One that is not a time is not read as «no time»: rule 10
+    # would judge the certificates now, and not when the log says it registered the statement.
+    if sx.CWT_IAT in cwt and (type(iat) not in (int, float) or not 0 <= iat <= timestamp.longterm.MAX_TIME):
+        raise _Rifiuto("cwt_fuori_profilo", cosa + ": iat is not a time")
     return {"result": "verified", "vds": {1: "RFC9162_SHA256", 2: "CCF_LEDGER_SHA256"}[vds], "alg": NOMI[alg],
             "kid": None if sx.H_KID not in m.prot else m.prot[sx.H_KID].hex(), "iss": cwt.get(sx.CWT_ISS),
-            "sub": cwt.get(sx.CWT_SUB), "iat": iat if type(iat) is int and iat >= 0 else None, "root": radice.hex(),
+            "sub": cwt.get(sx.CWT_SUB), "iat": None if iat is None else math.floor(iat), "root": radice.hex(),
             "not_applied": _non_applicate(m, {sx.H_VDP})}
 
 
