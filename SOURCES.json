@@ -82,8 +82,8 @@
       "id": "omega-nucleo-fonti",
       "kind": "github-commit",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
-      "pinned": "3a7df4c2342df09924bbeb16306a82e8c337def3",
-      "why": "this check itself: the last commit that changed fonti.py (.github/workflows/sources-drift.yml checks the file out at the tag v0.10.0, 4794457, where it is the same)"
+      "pinned": "54c9b0f1bf1ed5dd932e18fae29867f317f7cdbc",
+      "why": "this check itself: the last commit that changed fonti.py (.github/workflows/sources-drift.yml checks the file out at the tag v0.11.0, 22a86ad, where it is the same)"
     },
     {
       "id": "did-x509",

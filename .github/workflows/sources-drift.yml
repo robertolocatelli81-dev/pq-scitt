@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: robertolocatelli81-dev/omega-nucleo-comune
-          ref: 4794457023305f446ab41a4f7ffb2944a2a68be0
+          ref: 22a86adf84eef32e36aa0783f6d9dd6cd6a0a8ae
           path: .nucleo
           persist-credentials: false
       - name: fonti.py check SOURCES.json
