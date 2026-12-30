@@ -413,6 +413,28 @@ class TestToken(Base):
                 self.assertIsInstance(esito, tm.Marca) if atteso is None else self.assertEqual(esito, atteso)
         self.assertEqual(self.esito(T.token(self.tst(tempo=b"20260921000000.25Z"), self.tsa, i)).entro % 60, 1)
 
+    def test_extensions_of_the_token(self):
+        """Rule 6d. 0.5.0 refused an extension that wrote `critical` as FALSE (marca_non_valida) and accepted one
+        whose identifier is not DER or whose value is not an OCTET STRING."""
+        i, o, v, ok, forma = [self.inter[1]], T.oid("1.2.3"), T.tlv(4, b"x"), None, "marca_fuori_forma"
+        for etichetta, (parti, atteso) in {
+            "critical FALSE written out": ((o, T.tlv(1, b"\x00"), v), ok),
+            "critical TRUE": ((o, T.tlv(1, b"\xff"), v), "marca_non_valida"),
+            "critical 01, not DER": ((o, T.tlv(1, b"\x01"), v), forma),
+            "critical of two octets": ((o, T.tlv(1, b"\xff\xff"), v), forma),
+            "critical an INTEGER": ((o, T.tlv(2, b"\xff"), v), forma),
+            "critical twice": ((o, T.tlv(1, b"\xff") * 2, v), forma),
+            "identifier not DER": ((T.tlv(6, b"\x2a\x80\x03"), v), forma),
+            "identifier an INTEGER": ((T.tlv(2, b"\x2a\x03"), v), forma),
+            "value not an OCTET STRING": ((o, T.tlv(2, b"\x01")), forma),
+            "no value": ((o,), forma),
+        }.items():
+            with self.subTest(etichetta):
+                esito = self.esito(T.token(self.tst(coda=T.tlv(0xA1, T.seq(*parti))), self.tsa, i))
+                self.assertIsInstance(esito, tm.Marca) if atteso is ok else self.assertEqual(esito, atteso)
+        due = T.tlv(0xA1, T.seq(o, v) + T.seq(T.oid("1.2.4"), T.tlv(1, b"\xff"), v))
+        self.assertEqual(self.esito(T.token(self.tst(coda=due), self.tsa, i)), "marca_non_valida")
+
     def test_refused_tokens(self):
         i = [self.inter[1]]
         ts_, server = ExtendedKeyUsageOID.TIME_STAMPING, ExtendedKeyUsageOID.SERVER_AUTH

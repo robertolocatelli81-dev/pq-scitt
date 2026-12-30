@@ -120,9 +120,13 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    ends in.
 
    **6d, the extensions of the token** (0.6.0). A critical extension of the TSTInfo is refused, `marca_non_valida`,
-   qcStatements (ETSI EN 319 422 V1.1.1, §9.1) too. The refusal is a choice of this verifier: RFC 5280
+   qcStatements (ETSI EN 319 422 V1.1.1, §9.1) too, as in 0.5.0. The refusal is a choice of this verifier: RFC 5280
    §4.2 asks it of a certificate, and RFC 3161 §2.4.2 says that requesters «are not mandated to understand the
-   semantics of any extension» of a token.
+   semantics of any extension» of a token. What 0.6.0 changes: an extension that writes `critical` as FALSE, which
+   DER does not do, is accepted (0.5.0 refused every extension that wrote the field), and an extension that is not
+   in the form of RFC 5280 §4.1 (an identifier that is not DER, a `critical` that is not a BOOLEAN of one octet, 00
+   or FF, a value that is not an OCTET STRING) is `marca_fuori_forma`. The `ordering` of the TSTInfo written as
+   FALSE is refused, `marca_fuori_forma`, as in 0.5.0.
 
    **6b, the keys** (since 0.4.0 of every certificate of the path; 0.3.0 checked only the TSA's). RSA of 2048 bits or
    more, or ECDSA on P-256, P-384 or P-521, **and** admitted by rule 6 of "A check by openssl" of omega-nucleo-comune

@@ -71,7 +71,9 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
   of the time-stamp; 0.5.0 (released when the tag `v0.5.0` has its GitHub release) changes which certification paths
   of a time-stamp token are accepted, refuses a signed checkpoint under an Ed25519 key of small order and closes the
   command lines (an option given twice, without a value or by a prefix is exit 2); 0.6.0 (released when the tag `v0.6.0`
-  has its GitHub release) reads the statements and receipts of others and adds three signature algorithms and the pair.
+  has its GitHub release) reads the statements and receipts of others, adds three signature algorithms and the pair, and
+  refuses a time-stamp token that names a certificate outside its certification path, which 0.3.0, 0.4.0 and 0.5.0
+  accepted (`CHANGELOG.md`).
 - **One maintainer** (Roberto Locatelli). No independent review outside the author's own process yet.
 - **Tests** of version 0.1.0, measured on 2026-11-08 on Linux x86-64 in clean virtual environments, against the **installed wheel**
   (dependencies from `requirements/ci.txt`): Python 3.10.22, 3.11.2, 3.12.15, 3.13.15 and 3.14.8, each 243 unittest

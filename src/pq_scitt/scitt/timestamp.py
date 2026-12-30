@@ -271,7 +271,7 @@ def _tstinfo(dati: bytes):
         tsa = resto.pop(0).figli()
     if resto and resto[0].tag == 0xA1:
         for e in resto.pop(0).figli():
-            _seq(e, "TSTInfo extension", 2, 3)   # a critical one: rule 6c
+            _seq(e, "TSTInfo extension", 2, 3)   # a critical one: rule 6d
     if resto:
         raise _forma("TSTInfo: unexpected members")
     return nome, atteso, quando, accuratezza, tsa

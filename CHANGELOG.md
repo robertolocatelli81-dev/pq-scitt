@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased (0.6.0): statements and receipts of others, ML-DSA-44 and -87, two registered signatures on one ledger
+## 0.6.0 (2026-12-30): statements and receipts of others, ML-DSA-44 and -87, two registered signatures on one ledger
 
 Exports made by 0.5.0 verify as before, and what `pq-scitt verify` accepted or refused has not changed, except the three new
-values of `--alg` and the time-stamp tokens of the first three entries below. The composite signature keeps its private-use number.
+values of `--alg` and the time-stamp tokens of the first four entries below. The composite signature keeps its private-use number.
 
 - Security: a time-stamp token whose signing-certificate attribute named, after the signer's certificate, a certificate
   that is not in the token's certification path was accepted by `pq-scitt verify --tsa-ca` and `pq-scitt timestamp`
@@ -26,6 +26,12 @@ values of `--alg` and the time-stamp tokens of the first three entries below. Th
 - The reason of a refusal changes for a signing-certificate attribute that is out of its form: some forms that were
   `marca_fuori_forma` are `marca_non_valida` (an id with a member too many), and some the reverse (an id with the hash
   algorithm and no hash, an issuerSerial without a name). Each was refused and is refused.
+- The extensions of the TSTInfo of a time-stamp token (rule 6d of `docs/TIMESTAMP.md`). An extension that writes its
+  `critical` field as FALSE is accepted; 0.5.0 refused every extension that wrote the field. An extension whose
+  identifier is not DER, or whose value is not an OCTET STRING, is refused, `marca_fuori_forma`; 0.5.0 accepted it, and
+  `openssl ts -verify` 3.0.22 refuses it. A critical extension is refused as before, `marca_non_valida`, qcStatements
+  too; a `critical` that is not a BOOLEAN of one octet, 00 or FF, was `marca_non_valida` and is `marca_fuori_forma`.
+  Test: `test_extensions_of_the_token`.
 - Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.11.0 (commit 22a86ad), copied by its `nucleo_sync.py`.
 
 - `pq-scitt verify-statement`, before its first release: the `iat` of a receipt that is not a time (a text, a negative
