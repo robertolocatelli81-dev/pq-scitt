@@ -119,8 +119,8 @@ in the export as RFC 9921 says, the verifier knows a time at which the signature
    2 (tried on a made token, not on a real one): the anchor to give is the one the named path
    ends in.
 
-   **6d, the extensions of the token** (0.6.0). A critical extension of the TSTInfo is refused, `marca_non_valida`, but
-   qcStatements (ETSI EN 319 422 V1.1.1, §9.1), which 0.5.0 refused too. The refusal is a choice of this verifier: RFC 5280
+   **6d, the extensions of the token** (0.6.0). A critical extension of the TSTInfo is refused, `marca_non_valida`,
+   qcStatements (ETSI EN 319 422 V1.1.1, §9.1) too. The refusal is a choice of this verifier: RFC 5280
    §4.2 asks it of a certificate, and RFC 3161 §2.4.2 says that requesters «are not mandated to understand the
    semantics of any extension» of a token.
 

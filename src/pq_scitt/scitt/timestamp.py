@@ -486,7 +486,7 @@ def _percorso(token: bytes, firmatario, certi, radici, quando: Fraction, giorno:
     if perche:
         raise _no({"named_certificate": "the signing-certificate attribute names another certificate than the signer's, or "
                                         "others that do not agree with the path",
-                   "critical_extension": "TSTInfo: a critical extension that is not known",
+                   "critical_extension": "TSTInfo: a critical extension",
                    "gen_time": "genTime is not in the form of RFC 3161"}[perche])
     if not trovati:
         return primo

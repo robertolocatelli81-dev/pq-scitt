@@ -406,8 +406,11 @@ class TestToken(Base):
         }.items():
             with self.subTest(etichetta):
                 self.assertIsInstance(self.esito(tok), tm.Marca)
-        qc = T.tlv(0xA1, T.seq(T.oid("1.3.6.1.5.5.7.1.3"), T.tlv(1, b"\xff"), T.tlv(4, b"")))   # ETSI EN 319 422 §9.1
-        self.assertIsInstance(self.esito(T.token(self.tst(coda=qc), self.tsa, i)), tm.Marca)
+        for critica, atteso in ((b"", None), (T.tlv(1, b"\xff"), "marca_non_valida")):
+            qc = T.tlv(0xA1, T.seq(T.oid("1.3.6.1.5.5.7.1.3"), critica, T.tlv(4, b"")))   # ETSI EN 319 422 §9.1
+            with self.subTest(critica=critica):
+                esito = self.esito(T.token(self.tst(coda=qc), self.tsa, i))
+                self.assertIsInstance(esito, tm.Marca) if atteso is None else self.assertEqual(esito, atteso)
         self.assertEqual(self.esito(T.token(self.tst(tempo=b"20260921000000.25Z"), self.tsa, i)).entro % 60, 1)
 
     def test_refused_tokens(self):
