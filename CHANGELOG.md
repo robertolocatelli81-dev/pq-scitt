@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (not released yet): receipts of consistency of the CCF ledger
+## 0.7.0 (2026-12-31): receipts of consistency of the CCF ledger
 
 Exports verify as before. A statement that 0.6.0 accepted is accepted, with the same fields in the answer and `older_roots`
 where a receipt has consistency proofs.
