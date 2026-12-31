@@ -575,6 +575,8 @@ def _no_float(x):
 
 
 def _bounded_int(x):
+    if not x.isascii():                          # RFC 8259 §6: 0-9 only; same readers as _ESCAPE_NOT_HEX (0.7.0)
+        raise ValueError("a digit that is not 0-9")
     # 0.1.2: the digits are counted before int() (which read any number of them before CPython 3.10.7), and the
     # integer is not repeated (it was, whole)
     if len(x) - (x[:1] == "-") > 16 or abs(int(x)) > _SAFE_INT:
@@ -646,6 +648,8 @@ class JsonTooDeep(ValueError):
 # a ledger is UTF-8 and MUST NOT contain non-UTF-8 bytes — refused, never hashed as the code point the decoder made up
 # (review 12/10/2026: a 0xFF inside a value, self_hash computed over \udcff, was PASS here and FAIL in the five others).
 _RAW_SURROGATE = re.compile("[\ud800-\udfff]")
+# json without its C module, up to Python 3.11 (PyPy 3.10 is one), reads "\u+041" as "A" (RFC 8259 §7: four hex digits)
+_ESCAPE_NOT_HEX = re.compile(r"(?<!\\)(?:\\\\)*\\u(?![0-9A-Fa-f]{4})")
 
 
 def has_lone_surrogate(text: str) -> bool:
@@ -692,8 +696,10 @@ def _loads_strict(text):
         raise ValueError("not_utf8: the line holds bytes that are not UTF-8 (SPEC §3)")
     if has_lone_surrogate(text):
         raise ValueError("lone_surrogate: unpaired UTF-16 surrogate escape is outside the acceptance profile")
+    if "\\u" in text and _ESCAPE_NOT_HEX.search(text):
+        raise ValueError("an escape \\u without four hexadecimal digits")
     _ensure_recursion_headroom()
-    return json.loads(text, object_pairs_hook=_reject_dup, parse_float=_no_float, parse_int=_bounded_int,
+    return json.loads(text, object_pairs_hook=_reject_dup, parse_float=_no_float, parse_int=_bounded_int,   # classe-ok: C194 _no_float refuses all
                       parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"JSON constant {c}")))
 
 def canonical_payload(entry: Dict) -> bytes:
@@ -947,7 +953,7 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
 
     receipt: Dict = {
         "verified_utc": started,
-        "verifier": "pq-scitt ledger.standalone 0.6.0 (stdlib-only)",
+        "verifier": "pq-scitt ledger.standalone 0.7.0 (stdlib-only)",
         "path": path,
         "algorithm_used": algo,
         "algorithm_supported": list(SUPPORTED_ALGOS),

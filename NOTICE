@@ -78,9 +78,13 @@ Test vectors in tests/ come from third parties and keep their own terms:
   and compared with its SHA256SUMS on 2026-12-29.
 - tests/test_foreign.py: the test vectors of the did:x509 method (microsoft/did-x509, commit
   38405b992d4e5e0de173a42a193c342a84db3cf6, test-vectors.json, MIT) are not in this repository: the CI downloads them at that
-  commit and checks their sha256.
-- src/pq_scitt/_nucleo/: omega-nucleo-comune v0.11.0 (github.com/robertolocatelli81-dev/omega-nucleo-comune, commit
-  22a86ad, same author), Apache License 2.0, copied unmodified by its nucleo_sync.py with NUCLEO_MANIFEST.json (the
+  commit and checks their sha256. The samples of the CCF profile (ietf-wg-scitt/draft-ietf-scitt-receipts-ccf-profile,
+  commit 1e95a8fb396a42134de0de862daa74eba524b610, a contribution to the IETF) and the receipts of veritaschain/vcp-spec
+  (pull request 60, commit 8b6c14cc85a9a1263a07302dfee4d7bee0c50577; documents CC BY 4.0; its own code, scripts, code examples and schemas
+  Apache-2.0 too) are not in this repository either, because those licences do not name these files: the CI fetches both by
+  commit.
+- src/pq_scitt/_nucleo/: omega-nucleo-comune v0.11.1 (github.com/robertolocatelli81-dev/omega-nucleo-comune, commit
+  0eb237f, same author), Apache License 2.0, copied unmodified by its nucleo_sync.py with NUCLEO_MANIFEST.json (the
   sha256 of each file); its LICENSE and NOTICE are in that folder. Used by pq_scitt/kms.py (which_absolute, 0.1.2),
   pq_scitt/anchors/keytool.py (create_private, create_exclusive, 0.2.0), pq_scitt/ed25519_keys.py (ed25519_order,
   0.4.0: the module that was pq_scitt/ed25519_order.py, which the core took from here in its 0.7.0) and

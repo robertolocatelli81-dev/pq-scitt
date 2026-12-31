@@ -27,7 +27,10 @@ statements and receipts of others:
 - `pq_scitt.scitt.foreign` (`pq-scitt verify-statement`, since 0.6.0): verifies a Transparent Statement that another
   implementation made: its receipts (RFC 9942 with RFC9162_SHA256, and those of the CCF ledger,
   draft-ietf-scitt-receipts-ccf-profile-08), the signature of the issuer under a did:x509 or a key you give, the hash
-  envelope of RFC 9995. Offline, JSON answer; what was not checked is in the answer. Rules, limits and what was measured:
+  envelope of RFC 9995. Since 0.7.0 it reads the CCF ledger's receipts of consistency too: they relate a later root
+  to older ones, which say something only when you compare them with a root you already hold, and never that the
+  statement is in the log. Offline, JSON answer; what was not checked is in the answer.
+  Rules, limits and what was measured:
   `docs/FOREIGN.md`.
 - `pq_scitt.scitt.timestamp` (`pq-scitt timestamp request | attach`, since 0.3.0): an RFC 3161 time-stamp token on an
   export (RFC 9921, "COSE, then timestamp"), so that the time of the signatures rests on a third party and not only on
@@ -35,7 +38,7 @@ statements and receipts of others:
   (`renewal.json`, format `omega-renewal/1` of omega-nucleo-comune, after RFC 4998 §5.2), so that the time still holds
   when the algorithms of the first token are disallowed. Every key of the path of a token, the anchor's included, must
   be admitted on the day of the check, or for a renewed link on the day of the next link, by rule 6 of
-  omega-nucleo-comune 0.11.0 (RSA of 2048 to 2999 bits only up to 2028-12-31), and since 0.5.0 the anchor is held to the rules of the other issuers (validity, extensions, path length). The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
+  omega-nucleo-comune 0.11.1 (RSA of 2048 to 2999 bits only up to 2028-12-31), and since 0.5.0 the anchor is held to the rules of the other issuers (validity, extensions, path length). The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
 - `pq_scitt.ed25519_keys`, `pq_scitt.ed25519_order`: refuse Ed25519 public keys and signature R values of small
   order, keys outside the prime-order subgroup and non-canonical encodings (RFC 8032 §5.1.3), before the signature
   equation is checked.
@@ -73,7 +76,8 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
   command lines (an option given twice, without a value or by a prefix is exit 2); 0.6.0 (released when the tag `v0.6.0`
   has its GitHub release) reads the statements and receipts of others, adds three signature algorithms and the pair, and
   refuses a time-stamp token that names a certificate outside its certification path, which 0.3.0, 0.4.0 and 0.5.0
-  accepted (`CHANGELOG.md`).
+  accepted (`CHANGELOG.md`); 0.7.0 (released when the tag `v0.7.0` has its GitHub release) reads the receipts of
+  consistency of the CCF ledger.
 - **One maintainer** (Roberto Locatelli). No independent review outside the author's own process yet.
 - **Tests** of version 0.1.0, measured on 2026-11-08 on Linux x86-64 in clean virtual environments, against the **installed wheel**
   (dependencies from `requirements/ci.txt`): Python 3.10.22, 3.11.2, 3.12.15, 3.13.15 and 3.14.8, each 243 unittest
@@ -105,6 +109,7 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
 | RFC 9162 Merkle tree roots for 1 to 8 leaves, transparency-dev/merkle vectors | equal | `python -m unittest test_scitt.TestRoundTrip.test_vettori_rfc6962` |
 | Certification paths of a time-stamp token against x509-limbo, 9810 cases (2026-12-24; the 42 MB suite is not in the repository, the CI job `limbo` downloads it) | 28 cases use inputs this verifier does not have (CRL, a depth asked by the caller); 8838 of the other 9782 answered as x509-limbo expects; the other 944 are listed by kind, with the reason, in `tests/test_limbo.py` | `PQ_LIMBO=limbo.json python -m unittest test_limbo` |
 | Statements of others (2026-12-29): microsoft/scitt-ccf-ledger, 2 good and 5 altered; scitt-cose v1, 2 good and 3 bad | the 4 good PASS, the 8 others refused | `python -m unittest test_foreign` |
+| Receipts of consistency of the CCF profile (2026-12-31; the CI job `foreign` fetches the files): the working group's 39 proofs and 4 receipts; the 12 cases of veritaschain/vcp-spec #60 | the 15 valid proofs give both expected roots, the 24 invalid ones do not or are refused, the 4 invalid receipts are refused; #60: equal on `digest` in 11 cases and on `signature_math` in 10, the others are not reached and the other fields not decided (`docs/FOREIGN.md`) | `PQ_CCF_SAMPLES=DIR PQ_VCP_RECEIPTS=DIR python -m unittest test_foreign` |
 | did:x509 test vectors of microsoft/did-x509, 227 cases (2026-12-29; the CI job `foreign` downloads them) | the 120 invalid refused; of the 107 valid 102 accepted and 5 refused: 2 with an extension this verifier does not apply (`x5chain_not_supported`), 2 where the DID is a DID URL, 1 whose leaf may not sign (`docs/FOREIGN.md`) | `PQ_DIDX509=test-vectors.json python -m unittest test_foreign` |
 | AWS SigV4 signing key, AWS's published test vector | equal | `python -m unittest test_kms_http` |
 

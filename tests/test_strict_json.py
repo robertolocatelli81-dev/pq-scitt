@@ -1,8 +1,11 @@
 """pq_scitt.strict_json: each refusal listed in the README comes with its named reason, valid JSON is accepted, the
 depth limit is exact, and a generative run of random mutations never raises anything but StrictJSONError."""
 import errno
+import json
 import os
 import random
+import subprocess
+import sys
 import unittest
 
 from pq_scitt import strict_json as sj
@@ -30,6 +33,41 @@ def _ingressi_speciali(test, d):
         out.append(("named pipe", tubo))
         out.append(("NUL", lambda: "NUL"))
     return out
+
+SENZA_C = """import sys
+if sys.argv[1] == "without":
+    sys.modules["_json"] = None
+import json
+from pq_scitt import strict_json
+from pq_scitt.ledger import standalone
+from pq_scitt._nucleo import jsonio
+assert sys.argv[1] == "with" or json.scanner.c_make_scanner is None
+out = []
+for t in json.loads(sys.stdin.read()):
+    for f in (strict_json.loads, standalone._loads_strict, jsonio.json_loads_strict):
+        try:
+            out.append(f(t))
+        except ValueError:
+            out.append(None)
+print(json.dumps(out))"""
+
+
+class TestWithoutTheCModule(unittest.TestCase):
+    def test_digits_and_escapes(self):
+        """json without _json, up to Python 3.11, read these as numbers and as "A", and "\\u-000" as the character 0: the two readers of the package and the one of the
+        copied core, in a
+        process where the C module cannot be imported, and in one where it can."""
+        d = "\u0661"                                      # ARABIC-INDIC DIGIT ONE
+        no = ["[1%s]" % d, "[%s]" % d, "[-1%s]" % d, '{"a": 1%s}' % d, "[1.%s]" % d, "[1e%s]" % d] + [
+            '["%s\\u%s"]' % (p, x) for p in ("", "a", "\\\\") for x in ("+041", " 041", "0_41", "00_1", "004 ", "-041", "-000", "004" + d, "00", "")]
+        si = ["[10]", '["\\u0041"]', '["\\\\u+041"]', '["\\\\\\\\u"]', '["%s"]' % d, '["\\ud83d\\ude00"]']
+        env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.dirname(os.path.abspath(sj.__file__)))}
+        for come in ("without", "with"):
+            r = subprocess.run([sys.executable, "-B", "-c", SENZA_C, come], input=json.dumps(no + si), capture_output=True,
+                               text=True, timeout=60, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout), [None] * 3 * len(no) + [json.loads(t) for t in si for _ in range(3)], come)
+
 
 class TestStrictJSON(unittest.TestCase):
     def _rifiuta(self, dati, motivo):
@@ -116,8 +154,6 @@ class TestCaccia20261124(unittest.TestCase):
         buono = os.path.join(d, "l.jsonl")
         with open(buono, "wb") as f:
             f.write(b'{"a":1}\n\n{"b":2}\n')
-        import subprocess
-        import sys
         try:
             import resource
         except ImportError:   # Windows

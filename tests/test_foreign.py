@@ -4,6 +4,7 @@ a root: the trees are computed here with hashlib."""
 import base64
 import contextlib
 import datetime
+import functools
 import hashlib
 import io
 import itertools
@@ -27,6 +28,9 @@ from pq_scitt.scitt import cbor, foreign as fo, verify as sv
 DATI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 DID_VETTORI = os.environ.get("PQ_DIDX509")
 DID_SHA256 = "696972b1f67f79fa7d3e2808506c689f8e9fffba5cde53c95c4c09ddadde9d4a"   # test-vectors.json at 38405b99, 227 cases
+# files of others that are not in this repository (docs/FOREIGN.md, "Measured"): the CI job `foreign` fetches them by commit
+CCF_ESEMPI = os.environ.get("PQ_CCF_SAMPLES")         # samples/ of ietf-wg-scitt/draft-ietf-scitt-receipts-ccf-profile, 1e95a8fb
+VCP_RICEVUTE = os.environ.get("PQ_VCP_RECEIPTS")      # experiments/scitt-ccf08-receipt-context of veritaschain/vcp-spec, 8b6c14cc
 MS_DID = ("did:x509:0:sha256:Y4_kPLadzPjZJlolSprOX2KUrSHotslPfI-zZz6dXyM::eku:1.3.6.1.4.1.311.76.59.1.1",
           "did:x509:0:sha256:XpiSJY-5_W2eFtxKzzlTDLi2-t53VuWW8UkfwtbhnQE::subject:CN:proofbundle-n53-es256")
 ORA = 1798500000                                      # 2026-12-29
@@ -83,6 +87,35 @@ def receipt2(voce, prove=None, radice=None, prot=None):
     radice = radice or h(a + h(foglia + b))
     prove = {-1: [cbor.dumps({1: [interno, "ce:1.2:ff", h(voce)], 2: [[False, b], [True, a]]})]} if prove is None else prove
     return cbor.dumps(sign1(TS, prot or {1: -35, 4: b"log-key", 15: CWT_TS, 395: 2}, {396: prove}, None, radice))
+
+
+def mth(d):
+    """Merkle Tree Hash of ccf-profile-08 §2.1 over the serialized transactions."""
+    if len(d) == 1:
+        return h(d[0])
+    k = 1 << (len(d) - 1).bit_length() - 1
+    return h(mth(d[:k]) + mth(d[k:]))
+
+
+def prova_ccf(d, m):
+    """The consistency proof of §4 from the first m transactions to all of d, from the definition: the anchor covers
+    T[m - 2^t] to T[m - 1], the path is found from the root down."""
+    def fratelli(lo, hi):
+        if (lo, hi) == (m - (m & -m), m):
+            return []
+        k = lo + (1 << (hi - lo - 1).bit_length() - 1)
+        return [*fratelli(lo, k), [False, mth(d[k:hi])]] if m <= k else [*fratelli(k, hi), [True, mth(d[lo:k])]]
+    return {1: mth(d[m - (m & -m):m]), 2: fratelli(0, len(d))}
+
+
+REGISTRO = [bytes([i]) * 96 for i in range(24)]       # transactions of an invented log
+
+
+def receiptC(voce=None, prove=None, radice=None, prot=None, payload=None, m=(3,), n=5):
+    """A receipt of consistency and nothing else, from the trees of m transactions to the one of n."""
+    prove = [cbor.dumps(prova_ccf(REGISTRO[:n], x)) for x in m] if prove is None else prove
+    return cbor.dumps(sign1(TS, prot or {1: -35, 4: b"log-key", 15: CWT_TS, 395: 2}, {396: {-2: prove}}, payload,
+                            radice or mth(REGISTRO[:n])))
 
 
 def statement(chiave=EMITTENTE, prot=None, payload=b"hello", receipt=(receipt1,), nonprot=None, sotto=None):
@@ -376,6 +409,7 @@ class TestStatement(unittest.TestCase):
                 (lambda v: {-1: [c({**buona(v), 2: [[False, b]] * 64})]}, f, "firma_receipt_non_valida"),
                 (lambda v: {-1: [c(buona(v))], -2: [c({1: a, 2: [[False, b]]})]}, lambda v: h(f(v) + b), "roots_differ"),
                 (lambda v: {-1: [c(buona(v))], -3: []}, f, "vdp_fuori_profilo"), (lambda v: {-2: []}, f, "vdp_fuori_profilo"),
+                (lambda v: {-1: []}, f, "vdp_fuori_profilo"), (lambda v: {}, f, "vdp_fuori_profilo"),
                 (lambda v: {-1: [c({**buona(v), 3: 1})]}, f, "prova_fuori_profilo"),
                 (lambda v: {-1: [c({**buona(v), 1: [i, "", h(v)]})]}, f, "prova_fuori_profilo"),
                 (lambda v: {-1: [c({**buona(v), 1: [i, "e" * 1025, h(v)]})]}, f, "prova_fuori_profilo"),
@@ -670,6 +704,292 @@ class TestDidX509(unittest.TestCase):
         self.assertEqual(esito(s, did=did, chiavi_issuer=None), "x5chain_invalid")
 
 
+class TestConsistency(unittest.TestCase):
+    """docs/FOREIGN.md, rule 7a. The roots expected are computed here, from the definitions of the draft."""
+    def risposta(self, *receipt, **kw):
+        e = fo.verifica_statement(statement(receipt=receipt), chiavi_ts=chiavi(TS), adesso=ORA, **kw)
+        return e.campi["receipts"] if e.ok else (e.motivo, e.dettaglio)
+
+    def test_every_pair_of_sizes(self):
+        """The older root is the root of the first m transactions, the newer one that of all n: 276 pairs, and all the m
+        of one n in one receipt, in both orders."""
+        visti = set()
+        for n in range(2, 25):
+            radici = [mth(REGISTRO[:m]).hex() for m in range(1, n + 1)]
+            for m in [(x,) for x in range(1, n)] + [tuple(range(1, n))[-16:], tuple(range(1, n))[-16:][::-1]]:
+                r = self.risposta(receipt2, lambda v: receiptC(m=m, n=n))[1]   # noqa: B023
+                self.assertEqual((r["result"], r["older_roots"], r["newer_root"]),
+                                 ("consistency", [radici[x - 1] for x in m], radici[-1]), (m, n))
+                visti.add((m, n))
+        self.assertGreater(len(visti), 276)
+
+    def test_it_never_proves_the_statement(self):
+        """Alone it is a refusal with its own reason; beside an inclusion the inclusion stands, and the word is another."""
+        uno, due = lambda v: receiptC(), lambda v: receiptC(m=(7, 8), n=11)   # noqa: E731
+        for r in ((uno,), (uno, due), (due,) * 16):
+            self.assertEqual(self.risposta(*r), ("inclusion_missing", "no receipt verified: a receipt of consistency (here %d) "
+                                                 "does not prove that the log has this statement" % len(r)))
+            self.assertEqual(esito(statement(receipt=r)), "inclusion_missing")
+        for buona in (receipt1, receipt2):
+            for r in ((buona, uno), (uno, buona), (uno, buona, due), (uno, uno, buona)):
+                self.assertEqual(esito(statement(receipt=r)), "PASS")
+                self.assertEqual(esito(statement(receipt=r), chiavi_issuer=None), "RECEIPT_ONLY")
+                self.assertEqual([x["result"] for x in self.risposta(*r)],
+                                 ["verified" if x is buona else "consistency" for x in r])
+        self.assertEqual(self.risposta(receipt2, uno)[1], {
+            "result": "consistency", "vds": "CCF_LEDGER_SHA256", "alg": "ES384", "kid": b"log-key".hex(), "iss": "https://log.example",
+            "sub": "log", "iat": ORA, "newer_root": mth(REGISTRO[:5]).hex(), "older_roots": [mth(REGISTRO[:3]).hex()], "not_applied": []})
+        self.assertEqual(set(self.risposta(receipt2)[0]) & {"older_roots", "newer_root"}, set())
+        # the leaf of this very statement as anchor, in the tree that has it: still a consistency
+        foglia = lambda v: h(h(b"i") + h(b"ce:1.2:ff") + h(v))   # noqa: E731
+        sua = lambda v: receiptC(prove=[cbor.dumps({1: foglia(v), 2: [[False, h(b"b")], [True, h(b"a")]]})],   # noqa: E731
+                                 radice=h(h(b"a") + h(foglia(v) + h(b"b"))))
+        self.assertEqual(self.risposta(sua)[0], "inclusion_missing")
+        # an issuer that is wrong is said first, and a statement without receipts keeps its reason
+        self.assertEqual(esito(statement(receipt=(uno,)), chiavi_issuer=chiavi(TS, kid=None)), "kid_altro_alg")
+        self.assertEqual(esito(statement(receipt=())), "receipt_assente")
+
+    def test_an_empty_list_beside_the_other_kind(self):
+        """Rule 7, «never an empty list»: a kind of proof that holds does not cover the other kind when that one is empty or
+        not a list. Without this test a verifier that skipped an empty list of inclusion proofs called the receipt `verified`."""
+        def mista(v, **prove):
+            d = [*REGISTRO[:4], h(b"i") + h(b"e") + h(v)]
+            return receipt2(v, {-1: [cbor.dumps({1: [h(b"i"), "e", h(v)], 2: [[True, mth(d[:4])]]})],
+                                -2: [cbor.dumps(prova_ccf(d, 3))], **{{"i": -1, "c": -2}[k]: x for k, x in prove.items()}}, mth(d))
+        self.assertEqual(self.risposta(mista)[0]["result"], "verified")
+        for prove in ({"i": []}, {"c": []}, {"i": 7}, {"c": 7}, {"i": {}}, {"c": b""}, {"i": [], "c": []}):
+            for accanto in ((), (receipt1,), (lambda v: receiptC(),)):
+                r = lambda v: mista(v, **prove)   # noqa: B023,E731
+                self.assertEqual(self.risposta(*accanto, r), ("vdp_fuori_profilo", "receipt %d an array of 1 to 16 bstr" % (len(accanto) + 1)), prove)
+
+    def test_what_the_answer_keeps(self):
+        """One older root for each proof, in the order of the proofs, equal ones too; of several receipts not checked the
+        reason is that of the first."""
+        r = self.risposta(receipt2, lambda v: receiptC(m=(3, 3, 2), n=5))[1]
+        self.assertEqual(r["older_roots"], [mth(REGISTRO[:x]).hex() for x in (3, 3, 2)])
+        prot = {1: -35, 4: b"log-key", 15: CWT_TS, 395: 2}
+        ignota, alg = (lambda v: receiptC(prot={**prot, 4: b"other"})), (lambda v: receiptC(prot={**prot, 1: -99}))   # noqa: E731
+        for r, perche in (((ignota, alg), "kid_ignoto"), ((alg, ignota), "alg_not_admitted"), ((lambda v: receiptC(), alg, ignota), "alg_not_admitted")):
+            self.assertEqual(esito(statement(receipt=r)), perche)
+
+    def test_the_older_root_asked_for(self):
+        """Rule 7a with radici_tenute (--older-root): the comparison of §7.3 is made here, and its absence refuses."""
+        R = lambda m: mth(REGISTRO[:m])   # noqa: E731
+        cons = lambda v: receiptC(m=(3, 4), n=7)   # noqa: E731
+        no = ("older_root_not_found", "no receipt that holds has a consistency proof from a root given")
+        r = self.risposta(receipt2, cons, radici_tenute=[R(4)])
+        self.assertEqual((r[1]["result"], r[1]["older_roots_held"], "older_roots_held" in r[0]), ("consistency", [R(4).hex()], False))
+        self.assertEqual(self.risposta(cons, receipt1, radici_tenute=[R(5), R(4), R(3)])[0]["older_roots_held"], [R(3).hex(), R(4).hex()])
+        for x in (R(7), R(5), R(2), REGISTRO[2][:32], bytes(32)):               # the newer root, other roots, a leaf
+            self.assertEqual(self.risposta(receipt2, cons, radici_tenute=[x]), no, x.hex())
+        self.assertEqual(self.risposta(receipt2, radici_tenute=[R(3)]), no)     # no receipt of consistency at all
+        self.assertEqual(self.risposta(receipt2, receipt1, radici_tenute=[R(3)]), no)
+        self.assertEqual(self.risposta(cons, radici_tenute=[R(3)])[0], "inclusion_missing")        # what is missing of the statement first
+        prot = {1: -35, 4: b"other", 15: CWT_TS, 395: 2}
+        self.assertEqual(self.risposta(receipt2, lambda v: receiptC(prot=prot), radici_tenute=[R(3)]), no)   # not checked: it does not count
+        self.assertEqual(self.risposta(receipt2, lambda v: receiptC(radice=R(6)), radici_tenute=[R(3)])[0], "firma_receipt_non_valida")
+
+        def mista(v):                                                           # both kinds in one receipt: it counts
+            d = [*REGISTRO[:4], h(b"i") + h(b"e") + h(v)]
+            return receipt2(v, {-1: [cbor.dumps({1: [h(b"i"), "e", h(v)], 2: [[True, mth(d[:4])]]})], -2: [cbor.dumps(prova_ccf(d, 3))]}, mth(d))
+        r = self.risposta(mista, radici_tenute=[R(3)])[0]
+        self.assertEqual((r["result"], r["older_roots_held"]), ("verified", [R(3).hex()]))
+        self.assertEqual(self.risposta(mista, radici_tenute=[R(4)]), no)
+
+        def aggiunta(v):          # made by anybody from the receipt of inclusion, without a key: same signature, its leaf as anchor
+            foglia = h(h(b"i") + h(b"ce:1.2:ff") + h(v))
+            vera = cbor.loads_largo(receipt2(v))
+            return cbor.dumps(cbor.Tag(18, [vera.value[0], {396: {-2: [cbor.dumps({1: foglia, 2: [[False, h(b"b")], [True, h(b"a")]]})]}}, None, vera.value[3]]))
+        r = self.risposta(receipt2, aggiunta)
+        self.assertEqual((r[1]["result"], r[1]["newer_root"]), ("consistency", r[0]["root"]))       # without the comparison it is in the answer
+        self.assertEqual(self.risposta(receipt2, aggiunta, radici_tenute=[R(3)]), no)
+        self.assertNotIn("older_roots_held", self.risposta(receipt2, cons)[1])                      # not asked: not there
+        for x in ([], [b""], [R(3)[:31]], [R(3) + b"\0"], [R(3).hex()], [R(3), None]):
+            with self.assertRaises(ValueError):
+                fo.verifica_statement(statement(), chiavi_ts=chiavi(TS), radici_tenute=x)
+
+    def test_both_kinds_in_one_receipt(self):
+        def mista(v, m=(2, 3), altra=False):
+            d = [*REGISTRO[:4], h(b"i") + h(b"e") + h(v)]                       # the statement is the last of 5
+            prove = {-1: [cbor.dumps({1: [h(b"i"), "e", h(v)], 2: [[True, mth(d[:4])]]})],
+                     -2: [cbor.dumps(prova_ccf(d, x)) for x in m]}
+            if altra:
+                prove[-2].append(cbor.dumps(prova_ccf(REGISTRO[:6], 3)))
+            return receipt2(v, prove, mth(d))
+        r = self.risposta(mista)[0]
+        self.assertEqual((r["result"], r["older_roots"]), ("verified", [mth(REGISTRO[:2]).hex(), mth(REGISTRO[:3]).hex()]))
+        self.assertEqual(set(r) & {"newer_root"}, set())
+        self.assertEqual(self.risposta(receipt1, lambda v: mista(v, altra=True)), ("roots_differ", "receipt 2"))
+
+    def test_what_is_wrong_is_seen(self):
+        """A receipt of consistency that does not hold refuses, beside any other and in any order, and the detail names it;
+        one that cannot be judged is in the answer."""
+        p, c = prova_ccf(REGISTRO[:5], 3), cbor.dumps
+        prot = {1: -35, 4: b"log-key", 15: CWT_TS, 395: 2}
+        fuori, vdp = "prova_fuori_profilo", "vdp_fuori_profilo"
+        x = b"\1" * 32
+        no = [({"prove": q}, perche) for q, perche in (
+            ([], vdp), ([p], vdp), (c(p), vdp), ([c(p)] * 17, vdp), ({1: c(p)}, vdp), ([c(p) + b"\0"], "cbor_byte_in_coda"),
+            ([b""], "cbor_troncato"), ([c(c(p))], fuori), ([c([p[1], p[2]])], fuori), ([c({1: p[1]})], fuori), ([c({2: p[2]})], fuori),
+            ([c({**p, 3: 0})], fuori), ([c({"1": p[1], "2": p[2]})], fuori), ([c({**p, 1: p[1][:31]})], fuori),
+            ([c({**p, 1: p[1] + b"\0"})], fuori), ([c({**p, 1: "a" * 32})], fuori), ([c({**p, 1: None})], fuori), ([c({**p, 2: []})], fuori),
+            ([c({**p, 2: {0: p[2][0]}})], fuori), ([c({**p, 2: [[0, x]]})], fuori), ([c({**p, 2: [[None, x]]})], fuori),
+            ([c({**p, 2: [[False, x, 1]]})], fuori), ([c({**p, 2: [[False]]})], fuori), ([c({**p, 2: [[False, x[:31]]]})], fuori),
+            ([c({**p, 2: [{0: False, 1: x}]})], fuori), ([c({**p, 2: [[False, x]] * 65})], fuori),
+            ([c({**p, 2: [[False, x]] * 64})], "firma_receipt_non_valida"),
+            ([c({**p, 2: [[True, p[2][0][1]], *p[2][1:]]})], fuori),                                      # the first a left one
+            ([c({1: mth(REGISTRO[4:5]), 2: [[True, mth(REGISTRO[:4])]]})], fuori),                        # m == n
+            ([c({**p, 2: p[2][::-1]})], "firma_receipt_non_valida"), ([c({**p, 2: p[2][:-1]})], "firma_receipt_non_valida"),
+            ([c({**p, 1: x})], "firma_receipt_non_valida"), ([c({**p, 2: [*p[2], [False, x]]})], "firma_receipt_non_valida"),
+            ([c(p), c(prova_ccf(REGISTRO[:6], 3))], "roots_differ"), ([c(prova_ccf(REGISTRO[:6], 3)), c(p)], "roots_differ"),
+            ([b"\xa3\x01\x58\x20" + x + b"\x01\x58\x20" + p[1] + b"\x02" + c(p[2])], "cbor_chiave_ripetuta"))]
+        no += [({"payload": mth(REGISTRO[:5])}, "payload_receipt_attaccato"), ({"radice": x}, "firma_receipt_non_valida"),
+               ({"radice": mth(REGISTRO[:3])}, "firma_receipt_non_valida"), ({"prot": {**prot, 1: -7}}, "kid_altro_alg"),
+               ({"prot": {**prot, 2: [9], 9: 0}}, "crit_not_understood"), ({"prot": {**prot, 15: {1: "l"}}}, "cwt_fuori_profilo"),
+               ({"prot": {**prot, 15: {**CWT_TS, 6: "x"}}}, "cwt_fuori_profilo"), ({"prot": {**prot, 395: "2"}}, "vds_non_ammesso")]
+        buona, sana = lambda v: receiptC(), lambda v: receiptC(m=(4,), n=9)   # noqa: E731
+        for kw, perche in no:
+            r = lambda v: receiptC(**kw)   # noqa: B023,E731
+            for insieme in ((r,), (receipt1, r), (r, receipt1), (receipt2, r), (r, receipt2), (buona, r), (r, sana), (receipt2, buona, r)):
+                motivo, dettaglio = self.risposta(*insieme)
+                self.assertEqual((motivo, dettaglio.partition(":")[0].split()[:2]),
+                                 (perche, ["receipt", str(insieme.index(r) + 1)]), (kw, dettaglio))
+                self.assertEqual(dettaglio.count("receipt %d" % (insieme.index(r) + 1)), 1, dettaglio)
+        s = statement(receipt=())
+        fatte = [receipt2(s)] + [receiptC(**kw) for kw, _ in no]
+        for a, b in itertools.permutations(range(1, len(fatte)), 2):            # two wrong ones: the first in the order given
+            self.assertEqual(esito(s, receipt_staccate=[fatte[0], fatte[a], fatte[b]]), no[a - 1][1], (no[a - 1], no[b - 1]))
+        unito = {**prot, 4: b"other"}
+        for r, perche in ((lambda v: receiptC(prot=unito), "kid_ignoto"), (lambda v: receiptC(prot={**prot, 1: -99}), "alg_not_admitted"),
+                          (lambda v: receiptC(prot={**prot, 395: 3}), "vds_non_ammesso"),
+                          (lambda v: receipt1(v, vdp={-2: [c([1, 3, [x]])]}), "consistency_not_supported")):
+            self.assertEqual(esito(statement(receipt=(r,))), perche)
+            self.assertEqual(esito(statement(receipt=(buona, r))), perche)
+            for insieme in ((receipt1, r), (r, receipt2), (r, buona, receipt2)):
+                detto = self.risposta(*insieme)[insieme.index(r)]
+                self.assertEqual((detto["result"], detto["reason"]), ("not_checked", perche))   # classe-ok: C115 the state is «result»
+        for v1, perche in (([], vdp), ([7], vdp), ([b"\xff"], "cbor_indefinito")):
+            self.assertEqual(esito(statement(receipt=(receipt1, lambda v: receipt1(v, vdp={-2: v1})))), perche)   # noqa: B023
+        self.assertEqual(esito(statement(receipt=(lambda v: receipt1(v, vdp={-1: [c([1, 0, []])], -2: [c([1, 3, [x]])]}),))), vdp)
+        for r, nome, atteso in ((buona, "https://log.example", "PASS"), (buona, "x", "iss_differs"),
+                                (lambda v: receiptC(prot={**prot, 15: {1: "other", 2: "log"}}), "https://log.example", "iss_differs"),
+                                (lambda v: receiptC(prot={1: -35, 395: 2}), "https://log.example", "cwt_fuori_profilo")):
+            self.assertEqual(esito(statement(receipt=(receipt2, r)), iss_ts=nome), atteso)
+
+    def test_its_time_is_not_a_registration(self):
+        """Rule 10: an old and true receipt of consistency must not take the certificates back to when they were valid."""
+        c = Catena(fino=ORA + 100)
+        a = lambda t: {1: "l", 2: "s", 6: t}   # noqa: E731
+        cons = lambda t: lambda v: receiptC(prot={1: -35, 395: 2, 15: a(t)})   # noqa: E731
+        incl = lambda t: lambda v: receipt1(v, {1: -35, 395: 1, **({} if t is None else {15: a(t)})})   # noqa: E731
+        prot = {1: -7, 15: {1: c.did(), 2: "s"}, 33: c.der}
+        for ti, tc, adesso, atteso in ((None, ORA, ORA + 101, "x5chain_invalid"), (None, ORA + 101, ORA, "PASS"),
+                                       (ORA + 101, ORA, ORA, "x5chain_invalid"), (ORA, ORA + 101, ORA + 101, "PASS"),
+                                       (ORA, ORA - 10 ** 7 - 1, ORA, "PASS")):
+            for r in ((incl(ti), cons(tc)), (cons(tc), incl(ti))):
+                self.assertEqual(esito(statement(c.k[0], prot, receipt=r), did=c.did(), chiavi_issuer=None, adesso=adesso), atteso, (ti, tc))
+
+        def mista(t):                          # both kinds of proof: it is `verified`, and its time counts
+            def f(v):
+                d = [*REGISTRO[:4], h(b"i") + h(b"e") + h(v)]
+                return receipt2(v, {-1: [cbor.dumps({1: [h(b"i"), "e", h(v)], 2: [[True, mth(d[:4])]]})], -2: [cbor.dumps(prova_ccf(d, 3))]},
+                                mth(d), {1: -35, 395: 2, 15: a(t)})
+            return f
+        for t, adesso, atteso in ((ORA, ORA + 101, "PASS"), (ORA + 101, ORA, "x5chain_invalid")):
+            self.assertEqual(esito(statement(c.k[0], prot, receipt=(mista(t),)), did=c.did(), chiavi_issuer=None, adesso=adesso), atteso, t)
+
+    def test_every_bit_counts(self):
+        """Any bit of a receipt of consistency changed: it never holds."""
+        giusta = receiptC(m=(3, 4), n=7)
+        s = statement(receipt=())
+        kw = {"chiavi_ts": chiavi(TS), "adesso": ORA}
+        self.assertEqual(fo.verifica_statement(s, receipt_staccate=[giusta], **kw).motivo, "inclusion_missing")
+        visti = {}
+        for i in range(8 * len(giusta)):
+            m = bytearray(giusta)
+            m[i // 8] ^= 1 << i % 8
+            e = fo.verifica_statement(s, receipt_staccate=[bytes(m)], **kw)
+            self.assertFalse(e.ok)
+            visti[e.motivo] = visti.get(e.motivo, 0) + 1
+        self.assertNotIn("inclusion_missing", visti)        # the reason of a receipt that holds
+        self.assertGreater(visti["firma_receipt_non_valida"] + visti["roots_differ"], sum(visti.values()) // 2)
+
+    @unittest.skipUnless(CCF_ESEMPI, "PQ_CCF_SAMPLES does not name the samples of the draft: they are not kept in this repository")
+    def test_samples_of_the_draft(self):
+        """The 39 proofs and the 4 receipts of the working group. The leaves are those its README describes."""
+        def leggi(*nome):
+            with open(os.path.join(CCF_ESEMPI, *nome), "rb") as f:
+                return f.read()
+        d = [h(bytes(56) + struct.pack(">Q", i)) for i in range(70000)]
+
+        @functools.lru_cache(None)
+        def radice(lo, hi):                    # their leaf(i) is already the hash of the transaction
+            k = lo + (1 << (hi - lo - 1).bit_length() - 1) if hi - lo > 1 else 0
+            return h(radice(lo, k) + radice(k, hi)) if k else d[lo]
+        conta = {}
+        for tipo in ("valid", "invalid"):
+            for nome in sorted(os.listdir(os.path.join(CCF_ESEMPI, "consistency-proofs", tipo))):
+                m, n = map(int, nome[:-5].split("-")[-2:]) if tipo == "valid" else (23, 68)
+                try:
+                    nuova, (vecchia,) = fo._radice_ccf({-2: [cbor.loads_largo(leggi("consistency-proofs", tipo, nome))]}, b"")
+                    detto = vecchia == radice(0, m), nuova == radice(0, n)
+                except (sv._Rifiuto, cbor.CBORError) as e:
+                    detto = e.motivo
+                k = tipo if tipo == "valid" else "-".join(nome.split("-")[:1 + (nome[0] in "on")])
+                conta[k, detto] = conta.get((k, detto), 0) + 1
+        self.assertEqual(conta, {
+            ("valid", (True, True)): 15, ("cddl", "prova_fuori_profilo"): 14, ("cddl", "vdp_fuori_profilo"): 1,
+            ("older-root", (False, False)): 4, ("older-root", "prova_fuori_profilo"): 1,
+            ("newer-root", (True, False)): 3, ("anchor", "prova_fuori_profilo"): 1})
+        ts, s, no = fo.carica_chiavi(leggi("consistency-receipts", "keys.cbor")), statement(receipt=()), {}
+        for nome in os.listdir(os.path.join(CCF_ESEMPI, "consistency-receipts", "invalid")):
+            no[nome[:13]] = no.get(nome[:13], []) + [esito(s, chiavi_ts=ts, receipt_staccate=[leggi("consistency-receipts", "invalid", nome)])]
+        self.assertEqual(no, {"newer-root-se": ["roots_differ"] * 2, "first-sibling": ["prova_fuori_profilo"] * 2})
+
+    @unittest.skipUnless(VCP_RICEVUTE, "PQ_VCP_RECEIPTS does not name the receipts of vcp-spec: they are not kept in this repository")
+    def test_receipts_of_veritaschain(self):
+        """The 12 cases of veritaschain/vcp-spec #60 (invented data, say its authors) against their expected.json: this verifier
+        decides `digest` and `signature_math`; `key`, `inclusion`, `continuity`, `checkpoint` are policies of theirs."""
+        def leggi(*nome):
+            with open(os.path.join(VCP_RICEVUTE, *nome), "rb") as f:
+                return f.read()
+        dato = lambda n: leggi("data", n + ".cbor")   # noqa: E731
+        casi, attesi, locale, radici = (json.loads(leggi(*n)) for n in (("cases.json",), ("expected.json",), ("data", "local.json"), ("data", "tree.json")))
+        ed = lambda x: ed25519.Ed25519PublicKey.from_public_bytes(bytes.fromhex(x))   # noqa: E731
+        servizio = json.loads(bytes.fromhex(json.loads(leggi("data", "presented.json"))["service"]["body"]))
+        kw = {"chiavi_ts": [fo.Chiave((-8, -19), ed(servizio["public"]), servizio["kid"].encode())], "adesso": ORA,
+              "chiavi_issuer": [fo.Chiave((-8, -19), ed(locale["issuer_public"]), None)], "iss_ts": locale["service"]}
+        uguali = {"digest": 0, "signature_math": 0, "link": 0}
+        for caso in casi:
+            suo, nomi = attesi[caso["id"]], [x for x in (caso["receipt"], caso["bridge"]) if x]
+            if not caso["statement"]:                       # M3: this command does not run without the statement
+                self.assertEqual(suo["digest"], "missing_statement")
+                continue
+            e = fo.verifica_statement(dato("candidate"), receipt_staccate=[dato(n) for n in nomi], **kw)
+            if suo["digest"] == "mismatch":                 # M5: refused before the signature
+                self.assertEqual((e.motivo, caso["receipt"]), ("leaf_differs", "Mtwo"))
+                uguali["digest"] += 1
+                continue
+            self.assertEqual((e.motivo, e.campi["verdict"], suo["digest"], suo["signature_math"]), (None, "PASS", "pass", "pass"), caso["id"])
+            uguali["digest"] += 1
+            uguali["signature_math"] += 1
+            r = e.campi["receipts"]
+            self.assertEqual([x["result"] for x in r], ["verified", "consistency"][:len(r)])
+            # the comparison left to the caller (rule 7a), here with the root their local.json holds and I or M as target
+            prove = [x for x in r if "older_roots" in x]
+            legame = ("no_proof" if not prove else "different_target" if prove[0].get("newer_root", r[0]["root"]) != r[0]["root"]
+                      else "pass" if locale["latest_preverified_root"] in prove[0]["older_roots"] else "no_match")
+            self.assertEqual(r[0]["root"], radici["R4"])
+            if caso["prior"] == "pinned":                   # M2: they do not trust that root, a policy
+                self.assertEqual(legame, suo["link"], caso["id"])
+                uguali["link"] += 1
+        self.assertEqual(uguali, {"digest": 11, "signature_math": 10, "link": 9})
+        for nome, vecchia, nuova in (("C14", "R1", "R4"), ("C34", "R3", "R4"), ("C35", "R3", "R5")):
+            self.assertEqual(esito(dato("candidate"), **{**kw, "receipt_staccate": [dato(nome)]}), "inclusion_missing")
+            r = fo.verifica_statement(dato("candidate"), receipt_staccate=[dato(nome), dato("I")], **kw).campi["receipts"][0]
+            self.assertEqual((r["older_roots"], r["newer_root"]), ([radici[vecchia]], radici[nuova]))
+
+
 class TestCommandLine(unittest.TestCase):
     def _esegui(self, *args):
         out = io.StringIO()
@@ -688,6 +1008,8 @@ class TestCommandLine(unittest.TestCase):
                 return os.path.join(d, nome)
             senza = statement(receipt=())
             s, ts, iss = file("s", statement()), file("ts", pem(TS)), file("iss", pem(EMITTENTE))
+            cons = file("c", receiptC())
+            vecchia, nuova = mth(REGISTRO[:3]).hex(), mth(REGISTRO[:5]).hex()
             nudo, r, vuoto = file("n", senza), file("r", receipt1(senza)), file("v", b"")
             base = (s, "--ts-keys", ts)
             for args, rc, verdetto in ((base + ("--issuer-keys", iss), 0, "PASS"), (base + ("--receipt-only",), 0, "RECEIPT_ONLY"),
@@ -696,6 +1018,18 @@ class TestCommandLine(unittest.TestCase):
                                        (base + ("--receipt-only", "--entry", "statement-sha256"), 1, "REFUSED"),
                                        (base + ("--receipt-only", "--ts-iss", "x"), 1, "REFUSED"),
                                        ((nudo, "--ts-keys", ts, "--issuer-keys", iss, "--receipt", r), 0, "PASS"),
+                                       ((nudo, "--ts-keys", ts, "--issuer-keys", iss, "--receipt", cons, "--receipt", r), 0, "PASS"),
+                                       ((nudo, "--ts-keys", ts, "--issuer-keys", iss, "--receipt", cons), 1, "REFUSED"),
+                                       ((nudo, "--ts-keys", ts, "--issuer-keys", iss, "--receipt", cons, "--receipt", r, "--older-root", vecchia), 0, "PASS"),
+                                       ((nudo, "--ts-keys", ts, "--issuer-keys", iss, "--receipt", cons, "--receipt", r, "--older-root", nuova, "--older-root", vecchia), 0, "PASS"),
+                                       ((nudo, "--ts-keys", ts, "--issuer-keys", iss, "--receipt", cons, "--receipt", r, "--older-root", nuova), 1, "REFUSED"),
+                                       (base + ("--issuer-keys", iss, "--older-root", vecchia), 1, "REFUSED"),
+                                       (base + ("--issuer-keys", iss, "--older-root", vecchia.upper()), 2, None),
+                                       (base + ("--issuer-keys", iss, "--older-root", vecchia[:63]), 2, None),
+                                       (base + ("--issuer-keys", iss, "--older-root", vecchia + "0"), 2, None),
+                                       (base + ("--issuer-keys", iss, "--older-root", ""), 2, None),
+                                       (base + ("--issuer-keys", iss, "--older-root", "\u0661" * 64), 2, None),
+                                       (base + ("--issuer-keys", iss, "--older-root"), 2, None),
                                        ((nudo, "--ts-keys", ts, "--issuer-keys", iss), 1, "REFUSED"),
                                        ((s, "--ts-keys", vuoto, "--receipt-only"), 2, "REFUSED"),
                                        ((os.path.join(d, "none"), "--ts-keys", ts, "--receipt-only"), 2, "REFUSED"),
@@ -748,8 +1082,8 @@ class TestGenerative(unittest.TestCase):
 
         c = Catena()
         did = c.did()
-        for r in (receipt1, receipt2):
-            s = statement(c.k[0], {1: -7, 15: {1: did, 2: "s"}, 33: c.der, 34: [-16, hashlib.sha256(c.der[0]).digest()]}, receipt=(r, r))
+        for r in ((receipt1, receipt1), (receipt2, receipt2), (receipt2, receiptC)):
+            s = statement(c.k[0], {1: -7, 15: {1: did, 2: "s"}, 33: c.der, 34: [-16, hashlib.sha256(c.der[0]).digest()]}, receipt=r)
             kw = {"did": did, "chiavi_issuer": None}
             self.assertEqual(esito(s, **kw), "PASS")
             v, visti = cbor.loads(s), {}
@@ -766,6 +1100,9 @@ class TestGenerative(unittest.TestCase):
                 visti[e] = visti.get(e, 0) + 1
                 if e == "PASS":
                     self.assertEqual(voce_di(dati), voce_di(s), prova)
+                    for x in fo.verifica_statement(dati, chiavi_ts=chiavi(TS), did=did, adesso=ORA).campi["receipts"]:
+                        if x["result"] == "consistency":
+                            self.assertEqual((x["older_roots"], x["newer_root"]), ([mth(REGISTRO[:3]).hex()], mth(REGISTRO[:5]).hex()), prova)
             self.assertGreater(len(visti), 15)
 
 

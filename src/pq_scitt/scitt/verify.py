@@ -70,7 +70,7 @@ MOTIVI = cbor.MOTIVI + (
     "crit_not_understood", "label_repeated", "alg_not_admitted", "keys_malformed", "iss_differs", "x5chain_invalid",
     "x5chain_not_supported",
     "did_x509_invalid", "content_malformed", "content_differs", "content_missing", "leaf_differs",
-    "roots_differ",
+    "roots_differ", "inclusion_missing", "consistency_not_supported", "older_root_not_found",
 )
 
 PROT_STATEMENT = frozenset({sx.H_ALG, sx.H_CTY, sx.H_KID, sx.H_CWT})

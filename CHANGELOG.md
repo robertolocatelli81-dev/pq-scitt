@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.7.0 (not released yet): receipts of consistency of the CCF ledger
+
+Exports verify as before. A statement that 0.6.0 accepted is accepted, with the same fields in the answer and `older_roots`
+where a receipt has consistency proofs.
+
+- `pq-scitt verify-statement` reads a receipt that has consistency proofs only (draft-ietf-scitt-receipts-ccf-profile-08,
+  §4.2; -08 is still the latest version on 2026-12-31). 0.6.0 took it for a wrong receipt, `vdp_fuori_profilo`, and refused
+  the statement also when a valid receipt of inclusion stood beside it. Now its `result` is `consistency`, with
+  `older_roots` and `newer_root`: the tree with that older root is the beginning of the tree with the newer one. It never
+  proves that the statement is in the log: alone it is `REFUSED`, `inclusion_missing`; its `iat` does not set the time at
+  which the issuer's certificates are judged. The older root is not signed: compare it with a root you already hold.
+  One that is wrong refuses the statement, as any wrong receipt does. Rule 7a of `docs/FOREIGN.md`.
+- `--older-root HEX` (repeatable; `radici_tenute` in `verifica_statement`): the roots you verified before. The command then
+  compares them with `older_roots` as §4.2 and §7.3 of the draft ask (`older_roots_held` in the answer), and when no
+  receipt that holds has a consistency proof from one of them the statement is `REFUSED`, `older_root_not_found`.
+- A receipt of consistency of RFC9162_SHA256 (RFC 9942 §5.3.1) refused the statement in the same way. This verifier does
+  not apply it, and says so: `not_checked`, `consistency_not_supported`.
+- The `detail` of a refusal for a wrong receipt always names the receipt (`receipt 2 ...`); some did not.
+- `strict_json` and `verify-ledger-standalone`: a digit that is not 0-9 in a number, and an escape `\u` without four
+  hexadecimal digits, are refused on every Python. Where json has no C module, up to Python 3.11 (PyPy 3.10 is one), a
+  number written with Arabic-Indic digits was read as a number and `"\u+041"` as `"A"`. With the C module nothing is
+  accepted or refused that was not; for a line with such an escape `verify-ledger-standalone` now words the error itself
+  (`json_decode:an escape \u without four hexadecimal digits`).
+- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.11.1 (commit 0eb237f), copied by its `nucleo_sync.py`: the same
+  correction in its own reader.
+- Tests: `TestConsistency` in `tests/test_foreign.py` (every pair of sizes up to 24, every bit of a receipt, every pair of
+  wrong receipts, the samples of the working group and the 12 cases of veritaschain/vcp-spec #60) and
+  `TestWithoutTheCModule` in `tests/test_strict_json.py`.
+
 ## 0.6.0 (2026-12-30): statements and receipts of others, ML-DSA-44 and -87, two registered signatures on one ledger
 
 Exports made by 0.5.0 verify as before, and what `pq-scitt verify` accepted or refused has not changed, except the three new

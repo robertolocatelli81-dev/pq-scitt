@@ -83,7 +83,21 @@
       "kind": "github-commit",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
       "pinned": "54c9b0f1bf1ed5dd932e18fae29867f317f7cdbc",
-      "why": "this check itself: the last commit that changed fonti.py (.github/workflows/sources-drift.yml checks the file out at the tag v0.11.0, 22a86ad, where it is the same)"
+      "why": "this check itself: the last commit that changed fonti.py (.github/workflows/sources-drift.yml checks the file out at the tag v0.11.1, 0eb237f, where it is the same)"
+    },
+    {
+      "id": "ccf-profile-samples",
+      "kind": "github-commit",
+      "ref": "ietf-wg-scitt/draft-ietf-scitt-receipts-ccf-profile@main:samples",
+      "pinned": "a8ae2fa966f8f89f35152507a928568fce70a8c7",
+      "why": "the consistency proofs and receipts of the working group (docs/FOREIGN.md, rule 7a); the CI fetches them at 1e95a8fb"
+    },
+    {
+      "id": "vcp-spec-pr60",
+      "kind": "github-commit",
+      "ref": "veritaschain/vcp-spec@refs/pull/60/head",
+      "pinned": "8b6c14cc85a9a1263a07302dfee4d7bee0c50577",
+      "why": "the 12 cases of pull request 60, not merged (docs/FOREIGN.md, Measured): the CI job foreign fetches this commit, and this entry moves when the pull request does"
     },
     {
       "id": "did-x509",

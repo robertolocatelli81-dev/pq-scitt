@@ -38,6 +38,8 @@ MOTIVI = ("tipo_ingresso", "non_utf8", "bom", "non_json", "membro_ripetuto", "co
 _TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|[\[\]{}]', re.S)
 _ESCAPE_SURROGATO = re.compile(r"\\u[dD][89a-fA-F]")
 _SURROGATO = re.compile("[\ud800-\udfff]")
+# json without its C module, up to Python 3.11 (PyPy 3.10 is one), reads "\u+041" as "A" and a digit of any script as a digit
+_ESCAPE_NON_HEX = re.compile(r"(?<!\\)(?:\\\\)*\\u(?![0-9A-Fa-f]{4})")
 
 
 class StrictJSONError(ValueError):
@@ -67,7 +69,13 @@ def nominabile(nome) -> str:
 MAX_CIFRE_INTERO = 4300   # CPython's default int_max_str_digits: the same answer on every Python (0.1.2)
 
 
+def _cifre_ascii(testo):
+    if not testo.isascii():                        # RFC 8259 §6: 0-9 only (0.7.0)
+        raise StrictJSONError("non_json", "a digit that is not 0-9")
+
+
 def _intero(testo):
+    _cifre_ascii(testo)
     if len(testo) - (testo[:1] == "-") > MAX_CIFRE_INTERO:
         raise StrictJSONError("non_json", "an integer of more than %d digits" % MAX_CIFRE_INTERO)
     return int(testo)
@@ -90,6 +98,7 @@ def _costante(nome):
 
 
 def _float(testo):
+    _cifre_ascii(testo)
     v = float(testo)
     if not math.isfinite(v):
         raise StrictJSONError("numero_non_finito", testo[:40])
@@ -152,6 +161,8 @@ def loads(dati: Union[bytes, bytearray, memoryview, str], *, max_depth: int = MA
         raise
     except (ValueError, RecursionError, MemoryError) as e:
         raise StrictJSONError("non_json", ("%s" % e)[:80] if isinstance(e, ValueError) else type(e).__name__) from None
+    if "\\u" in testo and _ESCAPE_NON_HEX.search(testo):
+        raise StrictJSONError("non_json", "an escape \\u without four hexadecimal digits")
     if _ESCAPE_SURROGATO.search(testo) and _surrogati(obj):
         raise StrictJSONError("surrogato_solitario")
     return obj

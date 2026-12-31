@@ -263,6 +263,9 @@ def _h32(v) -> bool:
 
 
 def _radice_rfc9162(vdp, voce: bytes) -> bytes:
+    if set(vdp) == {VDP_CONSISTENZA}:           # RFC 9942 §5.3.1, not applied here (rule 6)
+        _elenco_prove(vdp, VDP_CONSISTENZA)
+        raise _NonControllata("consistency_not_supported", "a receipt of consistency of RFC9162_SHA256")
     if set(vdp) != {sx.VDP_INCLUSIONE}:
         raise _Rifiuto("vdp_fuori_profilo", "RFC 9942 §5.2.1: inclusion proofs only")
     radici = set()
@@ -283,13 +286,14 @@ def _percorso_ccf(p, minimo: int) -> list:
     return p
 
 
-def _radice_ccf(vdp, impronta: bytes) -> bytes:
-    """ccf-profile-08 §3.2, §4.2 and §5: every proof of the map, consistency included, recomputes one root."""
-    if sx.VDP_INCLUSIONE not in vdp or not set(vdp) <= {sx.VDP_INCLUSIONE, VDP_CONSISTENZA}:
-        raise _Rifiuto("vdp_fuori_profilo", "an inclusion proof is needed, and only a consistency proof beside it")
+def _radice_ccf(vdp, impronta: bytes) -> Tuple[bytes, List[bytes]]:
+    """ccf-profile-08 §3.2, §4.2 and §5: every proof of the map, of either kind, recomputes one root. With it, the older
+    root of each consistency proof (rule 7a): nobody signed those."""
+    if not vdp or not set(vdp) <= {sx.VDP_INCLUSIONE, VDP_CONSISTENZA}:
+        raise _Rifiuto("vdp_fuori_profilo", "inclusion proofs, consistency proofs or both, and nothing else")
     h = lambda b: hashlib.sha256(b).digest()   # noqa: E731
-    radici = set()
-    for p in _elenco_prove(vdp, sx.VDP_INCLUSIONE):
+    radici, vecchie = set(), []
+    for p in _elenco_prove(vdp, sx.VDP_INCLUSIONE) if sx.VDP_INCLUSIONE in vdp else ():
         if not isinstance(p, dict) or set(p) != {1, 2} or not isinstance(p[1], list) or len(p[1]) != 3:
             raise _Rifiuto("prova_fuori_profilo", "leaf (1) and path (2)")
         interno, evidenza, dato = p[1]
@@ -305,13 +309,16 @@ def _radice_ccf(vdp, impronta: bytes) -> bytes:
     for p in _elenco_prove(vdp, VDP_CONSISTENZA) if VDP_CONSISTENZA in vdp else ():
         if not isinstance(p, dict) or set(p) != {1, 2} or not _h32(p[1]) or _percorso_ccf(p[2], 1)[0][0]:
             raise _Rifiuto("prova_fuori_profilo", "consistency: anchor (1) and path (2), its first sibling on the right")
-        r = p[1]
+        vecchia = r = p[1]
         for a_sinistra, x in p[2]:
             r = h(x + r) if a_sinistra else h(r + x)
+            if a_sinistra:                      # a left sibling is in both trees, a right one only in the newer
+                vecchia = h(x + vecchia)
         radici.add(r)
+        vecchie.append(vecchia)
     if len(radici) != 1:
         raise _Rifiuto("roots_differ")
-    return radici.pop()
+    return radici.pop(), vecchie
 
 
 def _receipt(dati, foglia: bytes, chiavi: List[Chiave], voce: str, iss_ts: Optional[str], cosa: str) -> dict:
@@ -326,8 +333,9 @@ def _receipt(dati, foglia: bytes, chiavi: List[Chiave], voce: str, iss_ts: Optio
     if not isinstance(vdp, dict):
         raise _Rifiuto("vdp_fuori_profilo", cosa)
     cwt = _cwt(m.prot, cosa, iss_ts is not None)
+    vecchie: List[bytes] = []
     if vds == VDS_CCF:
-        radice = _radice_ccf(vdp, hashlib.sha256(foglia).digest())
+        radice, vecchie = _radice_ccf(vdp, hashlib.sha256(foglia).digest())
     else:
         radice = _radice_rfc9162(vdp, foglia if voce == "statement" else hashlib.sha256(foglia).digest())
     if m.contenuto is not None and (vds == VDS_CCF or m.contenuto != radice):    # a CCF receipt: detached, §3.1
@@ -346,9 +354,13 @@ def _receipt(dati, foglia: bytes, chiavi: List[Chiave], voce: str, iss_ts: Optio
     # would judge the certificates now, and not when the log says it registered the statement.
     if sx.CWT_IAT in cwt and (type(iat) not in (int, float) or not 0 <= iat <= timestamp.longterm.MAX_TIME):
         raise _Rifiuto("cwt_fuori_profilo", cosa + ": iat is not a time")
-    return {"result": "verified", "vds": {1: "RFC9162_SHA256", 2: "CCF_LEDGER_SHA256"}[vds], "alg": NOMI[alg],
+    # rule 7a: consistency proofs alone say nothing of this statement, and the word for them is another one
+    inclusa = sx.VDP_INCLUSIONE in vdp
+    return {"result": "verified" if inclusa else "consistency", "vds": {1: "RFC9162_SHA256", 2: "CCF_LEDGER_SHA256"}[vds], "alg": NOMI[alg],
             "kid": None if sx.H_KID not in m.prot else m.prot[sx.H_KID].hex(), "iss": cwt.get(sx.CWT_ISS),
-            "sub": cwt.get(sx.CWT_SUB), "iat": None if iat is None else math.floor(iat), "root": radice.hex(),
+            "sub": cwt.get(sx.CWT_SUB), "iat": None if iat is None else math.floor(iat),
+            "root" if inclusa else "newer_root": radice.hex(),
+            **({"older_roots": [v.hex() for v in vecchie]} if vecchie else {}),
             "not_applied": _non_applicate(m, {sx.H_VDP})}
 
 
@@ -590,9 +602,11 @@ def _contenuto(m: _Messaggio, esterno: Optional[bytes]) -> Tuple[bytes, dict]:
         "form": "hash, content not given" if esterno is None else "hash, compared", "hash": HASH_CONTENUTO[alg]}
 
 
-def _verifica(dati, chiavi_ts, did, chiavi_issuer, receipt_staccate, contenuto, voce, iss_ts, adesso) -> dict:
+def _verifica(dati, chiavi_ts, did, chiavi_issuer, receipt_staccate, contenuto, voce, iss_ts, adesso, radici_tenute=None) -> dict:
     if voce not in VOCI or (did is not None and chiavi_issuer is not None):
         raise ValueError("voce: %s; did or chiavi_issuer, not both" % ", ".join(VOCI))
+    if radici_tenute is not None and (not radici_tenute or any(not _h32(r) for r in radici_tenute)):
+        raise ValueError("radici_tenute: one or more roots of 32 bytes")
     adesso = int(time.time()) if adesso is None else adesso
     giorno = timestamp._giorno(adesso)
     m = _apri(dati, "statement")
@@ -608,20 +622,36 @@ def _verifica(dati, chiavi_ts, did, chiavi_issuer, receipt_staccate, contenuto, 
         raise _Rifiuto("troppe_receipt", str(len(lista)))
     esiti, mancate = [], []
     for n, r in enumerate(lista, 1):
+        cosa = "receipt %d" % n
         try:
-            esiti.append(_receipt(r, m.foglia, chiavi_ts, voce, iss_ts, "receipt %d" % n))
+            esiti.append(_receipt(r, m.foglia, chiavi_ts, voce, iss_ts, cosa))
+        except _Rifiuto as e:                   # rule 5: the detail names the receipt that is wrong
+            raise _Rifiuto(e.motivo, e.dettaglio if e.dettaglio.startswith(cosa)
+                           else (cosa + " " + e.dettaglio).strip()) from None
         except _NonControllata as e:
             mancate.append(e)
             esiti.append({"result": "not_checked", "reason": e.motivo, "detail": e.dettaglio})
-    # rule 10: the certificates are judged at the earliest time a verified receipt states, else now
-    tempi = [e["iat"] for e in esiti if e.get("iat") is not None]
+    provate = [e for e in esiti if e["result"] == "verified"]
+    # rule 10: the certificates are judged at the earliest time a verified receipt states, else now. The time of a receipt
+    # of consistency is not one: it does not say that the log had this statement then
+    tempi = [e["iat"] for e in provate if e["iat"] is not None]
     come = {"by": "not_checked"}
     if did is not None or chiavi_issuer is not None:
         come = _emittente(m, cwt[sx.CWT_ISS], sx.sig_structure(m.prot_b, payload), did, chiavi_issuer,
                           min(tempi) if tempi else adesso, giorno)
-    if len(mancate) == len(esiti):              # after everything that can be proved wrong (rule 5)
-        raise _Rifiuto(mancate[0].motivo if mancate else "receipt_assente",
-                       "no receipt verified: " + mancate[0].dettaglio if mancate else "no receipt")
+    if not provate:                             # after everything that can be proved wrong (rule 5)
+        if mancate:
+            raise _Rifiuto(mancate[0].motivo, "no receipt verified: " + mancate[0].dettaglio)
+        if esiti:
+            raise _Rifiuto("inclusion_missing", "no receipt verified: a receipt of consistency (here %d) does not prove "
+                           "that the log has this statement" % len(esiti))
+        raise _Rifiuto("receipt_assente", "no receipt")
+    if radici_tenute is not None:               # rule 7a: the comparison of §7.3, asked by the caller: not made = not accepted
+        for e in esiti:
+            if "older_roots" in e:
+                e["older_roots_held"] = [v for v in e["older_roots"] if bytes.fromhex(v) in radici_tenute]
+        if not any(e.get("older_roots_held") for e in esiti):
+            raise _Rifiuto("older_root_not_found", "no receipt that holds has a consistency proof from a root given")
     alg = m.prot[sx.H_ALG]
     return {"verdict": "RECEIPT_ONLY" if come["by"] == "not_checked" else "PASS",
             "statement": {"sha256": hashlib.sha256(m.foglia).hexdigest(), "iss": cwt[sx.CWT_ISS], "sub": cwt[sx.CWT_SUB],
@@ -632,13 +662,16 @@ def _verifica(dati, chiavi_ts, did, chiavi_issuer, receipt_staccate, contenuto, 
 
 def verifica_statement(dati, *, chiavi_ts: List[Chiave], did: Optional[str] = None,
                        chiavi_issuer: Optional[List[Chiave]] = None, receipt_staccate=(), contenuto: Optional[bytes] = None,
-                       voce: str = "statement", iss_ts: Optional[str] = None, adesso: Optional[int] = None) -> Esito:
+                       voce: str = "statement", iss_ts: Optional[str] = None, adesso: Optional[int] = None,
+                       radici_tenute: Optional[List[bytes]] = None) -> Esito:
     """Esito(ok, motivo); campi is the answer that `pq-scitt verify-statement` prints. chiavi_ts: the trusted keys of
     the transparency services (carica_chiavi). The issuer is checked with `did`, the did:x509 trusted, or with
-    `chiavi_issuer`; without either, campi["verdict"] is RECEIPT_ONLY and the statement's signature was not checked."""
+    `chiavi_issuer`; without either, campi["verdict"] is RECEIPT_ONLY and the statement's signature was not checked.
+    radici_tenute: roots of the log that the caller has verified before; then a receipt that holds must have a
+    consistency proof from one of them, or the statement is refused, older_root_not_found (rule 7a)."""
     try:
         return Esito(True, campi=_verifica(dati, chiavi_ts, did, chiavi_issuer, receipt_staccate, contenuto, voce, iss_ts,
-                                           adesso))
+                                           adesso, radici_tenute))
     except _Rifiuto as r:
         return Esito(False, r.motivo, r.dettaglio)
 
@@ -655,7 +688,9 @@ def _file(percorso: str) -> bytes:
 def _main(argv=None) -> int:
     p = Parser(prog="pq-scitt verify-statement", description="Verify a Transparent Statement made by others: its COSE "
                "receipts (RFC 9942, RFC9162_SHA256 and the CCF ledger) and the signature of its issuer. JSON on "
-               "standard output. Exit code: 0 PASS or RECEIPT_ONLY, 1 REFUSED, 2 usage. No network. docs/FOREIGN.md.")
+               "standard output. Exit code: 0 PASS or RECEIPT_ONLY, 1 REFUSED, 2 usage. A receipt whose result is 'consistency' "
+               "says nothing of the statement, and of the log only once its older_roots are compared with a root already held. "
+               "No network. docs/FOREIGN.md.")
     p.add_argument("statement", help="the COSE_Sign1 file")
     p.add_argument("--ts-keys", required=True, metavar="FILE",
                    help="trusted keys of the transparency service: the COSE Key Set of /.well-known/scitt-keys, or PEM")
@@ -663,12 +698,18 @@ def _main(argv=None) -> int:
     chi.add_argument("--issuer", metavar="DID", help="the did:x509 you trust as issuer; it must be the iss of the statement")
     chi.add_argument("--issuer-keys", metavar="FILE", help="trusted keys of the issuer: a COSE Key Set, or PEM")
     chi.add_argument("--receipt-only", action="store_true", help="do not check the signature of the issuer, and say so")
-    p.add_argument("--ts-iss", metavar="NAME", help="every verified receipt must name this service as its iss")
+    p.add_argument("--ts-iss", metavar="NAME", help="every receipt that holds must name this service as its iss")
     p.add_argument("--receipt", action="append", default=[], metavar="FILE", help="a receipt outside the statement (repeatable)")
+    p.add_argument("--older-root", action="append", default=[], metavar="HEX",
+                   help="a root of the log that you verified before, 64 hexadecimal digits as in older_roots (repeatable): "
+                        "a receipt must have a consistency proof from one of them, or the answer is REFUSED. Without this "
+                        "option a receipt of consistency is not compared with anything")
     p.add_argument("--payload", metavar="FILE", help="the content: detached, or of a hash envelope (RFC 9995)")
     p.add_argument("--entry", choices=VOCI, default=VOCI[0],
                    help="what an RFC9162_SHA256 log hashes as its entry: the statement (default) or its SHA-256")
     a = p.parse_args(argv)
+    if any(len(x) != 64 or set(x) - set("0123456789abcdef") for x in a.older_root):
+        p.error("--older-root: 64 hexadecimal digits, 0-9 and a-f")
     try:
         ts, issuer = carica_chiavi(_file(a.ts_keys)), None if a.issuer_keys is None else carica_chiavi(_file(a.issuer_keys))
         dati, staccate = _file(a.statement), [_file(r) for r in a.receipt]
@@ -677,7 +718,8 @@ def _main(argv=None) -> int:
         print(json.dumps({"verdict": "REFUSED", "reason": str(e).partition(" ")[0], "detail": str(e).partition(" ")[2]}))
         return 2
     e = verifica_statement(dati, chiavi_ts=ts, did=a.issuer, chiavi_issuer=issuer, receipt_staccate=staccate,
-                           contenuto=contenuto, voce=a.entry, iss_ts=a.ts_iss)
+                           contenuto=contenuto, voce=a.entry, iss_ts=a.ts_iss,
+                           radici_tenute=[bytes.fromhex(x) for x in a.older_root] or None)
     print(json.dumps(e.campi if e.ok else {"verdict": "REFUSED", "reason": e.motivo, "detail": e.dettaglio}, indent=1))
     return 0 if e.ok else 1
 

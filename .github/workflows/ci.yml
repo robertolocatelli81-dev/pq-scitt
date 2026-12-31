@@ -314,7 +314,8 @@ jobs:
           if grep -q "skipped" unittest.log; then echo "limbo was skipped"; exit 1; fi
 
   foreign:
-    # the did:x509 test vectors on the issuer of the statements of others, test_foreign; not in the repository
+    # files of others for test_foreign, not in the repository (NOTICE): the did:x509 test vectors, the samples of the CCF
+    # profile and the 12 cases of veritaschain/vcp-spec #60. git fetches by commit: its hash is the check
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -328,10 +329,14 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements/ci.txt
           python -m pip install --no-deps .
-      - name: test-vectors.json of the pinned commit, every case
+      - name: the files of the pinned commits, every case
         shell: bash
         run: |
           curl -sSfL -o "$RUNNER_TEMP/didx509.json" https://raw.githubusercontent.com/microsoft/did-x509/38405b992d4e5e0de173a42a193c342a84db3cf6/test-vectors.json
+          prendi() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "https://github.com/$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
+          prendi "$RUNNER_TEMP/ccf" ietf-wg-scitt/draft-ietf-scitt-receipts-ccf-profile 1e95a8fb396a42134de0de862daa74eba524b610
+          prendi "$RUNNER_TEMP/vcp" veritaschain/vcp-spec 8b6c14cc85a9a1263a07302dfee4d7bee0c50577
           cd tests
+          export PQ_CCF_SAMPLES="$RUNNER_TEMP/ccf/samples" PQ_VCP_RECEIPTS="$RUNNER_TEMP/vcp/experiments/scitt-ccf08-receipt-context"
           PQ_DIDX509="$RUNNER_TEMP/didx509.json" python -B -m unittest -v test_foreign 2>&1 | tee unittest.log
           if grep -q "skipped" unittest.log; then echo "a test was skipped"; exit 1; fi
