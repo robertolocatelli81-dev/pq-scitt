@@ -183,7 +183,7 @@ class BackendURLs(Base):
                 self.none(uri, *texts)
                 self.assertEqual(found(PASSWORD.encode()[:16], *texts), [], uri)     # nor a part of it
             rc, out, err = run(["kms", "pubkey", "--backend", uri], {"VAULT_TOKEN": "t"})
-            self.assertEqual(rc, 1, uri)
+            self.assertEqual(rc, 2 if uri.startswith(KEYNAME) else 1, uri)      # 2 since 0.7.1: a key where the scheme goes
             self.none(uri, out, err)
         self.assertIn("unknown backend scheme 'nope'", " ".join(self.refused(kms.backend_from_uri, "nope:x")))
         from pq_scitt.scitt import export as sx

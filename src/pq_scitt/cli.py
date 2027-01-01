@@ -16,6 +16,7 @@ error (exit 2), never a default.
 import sys
 
 from pq_scitt import __version__
+from pq_scitt._nucleo.arguments import KEY_AS_ARGUMENT, private_keys
 
 
 def _export(argv):
@@ -96,7 +97,10 @@ def main(argv=None):
         return 0
     comando = COMANDI.get(argv[0])
     if comando is None:
-        sys.stderr.write("pq-scitt: unknown subcommand %r\n" % argv[0] + _uso())
+        if private_keys(argv):
+            sys.stderr.write("pq-scitt: %s\n" % KEY_AS_ARGUMENT + _uso())
+            return 2
+        sys.stderr.write("pq-scitt: unknown subcommand %r\n" % argv[0].partition("=")[0] + _uso())
         return 2
     return comando(argv[1:])
 

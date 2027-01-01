@@ -186,7 +186,7 @@ jobs:
         run: |
           cd tests
           python -c 'import pq_scitt, sys; assert "site-packages" in pq_scitt.__file__, pq_scitt.__file__; print(pq_scitt.__file__)'
-          python -B -m unittest -v test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field test_anchor_keytool test_check_tree_newline test_timestamp test_composite test_scitt_cose test_command_line test_foreign test_pair 2>&1 | tee unittest.log
+          python -B -m unittest -v test_verify_ledger_full test_scitt test_anchor_slhdsa_fips205 test_kms_reali test_kms_http test_wycheproof_ed25519 test_cli test_readme_example test_strict_json test_secrets test_missing_core_field test_anchor_keytool test_check_tree_newline test_timestamp test_composite test_scitt_cose test_command_line test_key_argument test_foreign test_pair 2>&1 | tee unittest.log
           # every skip with its reason, counted; POSIX sh is on every runner (Git Bash on Windows): it must not skip
           grep -o "skipped '.*'" unittest.log | sort | uniq -c || true
           if grep -q "skipped 'no POSIX sh" unittest.log; then echo "sh is missing on this runner"; exit 1; fi
@@ -313,9 +313,26 @@ jobs:
           PQ_LIMBO="$RUNNER_TEMP/limbo.json" python -B -m unittest -v test_limbo 2>&1 | tee unittest.log
           if grep -q "skipped" unittest.log; then echo "limbo was skipped"; exit 1; fi
 
+  build:
+    # the build step of release.yml, which runs only on a tag: requirements/build.txt is tried here first
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel (hash-pinned tools, no build isolation)
+        run: |
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m build --no-isolation --sdist --wheel --outdir dist/
+
   foreign:
     # files of others for test_foreign, not in the repository (NOTICE): the did:x509 test vectors, the samples of the CCF
-    # profile and the 12 cases of veritaschain/vcp-spec #60. git fetches by commit: its hash is the check
+    # profile and the 12 cases of veritaschain/vcp-spec #60. git fetches by commit: its hash is the check. And the draft of
+    # the composite signatures for TestVettoreBozza07, which checks its sha256
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -336,7 +353,9 @@ jobs:
           prendi() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "https://github.com/$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
           prendi "$RUNNER_TEMP/ccf" ietf-wg-scitt/draft-ietf-scitt-receipts-ccf-profile 1e95a8fb396a42134de0de862daa74eba524b610
           prendi "$RUNNER_TEMP/vcp" veritaschain/vcp-spec 8b6c14cc85a9a1263a07302dfee4d7bee0c50577
+          curl -sSfL -o "$RUNNER_TEMP/draft07.txt" https://www.ietf.org/archive/id/draft-ietf-jose-pq-composite-sigs-07.txt
           cd tests
+          export PQ_SCITT_DRAFT_COMPOSITE="$RUNNER_TEMP/draft07.txt"
           export PQ_CCF_SAMPLES="$RUNNER_TEMP/ccf/samples" PQ_VCP_RECEIPTS="$RUNNER_TEMP/vcp/experiments/scitt-ccf08-receipt-context"
-          PQ_DIDX509="$RUNNER_TEMP/didx509.json" python -B -m unittest -v test_foreign 2>&1 | tee unittest.log
+          PQ_DIDX509="$RUNNER_TEMP/didx509.json" python -B -m unittest -v test_foreign test_composite.TestVettoreBozza07 2>&1 | tee unittest.log
           if grep -q "skipped" unittest.log; then echo "a test was skipped"; exit 1; fi

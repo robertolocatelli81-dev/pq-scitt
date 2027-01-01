@@ -317,7 +317,7 @@ def _problema_chiave(c: x509.Certificate, giorno: str, lavoro: List[int]) -> Opt
     """Rule 6 for the key of every certificate of the path, the signer's and the anchor's included (0.4.0; until then
     only the TSA's own key, in _firma_tsa, was held to it), judged on the day `giorno`: RSA of 2048 bits or more, or
     ECDSA on a curve of CURVE (what _firma_tsa and _nome_firma read), AND admitted on that day by path_key_problem of
-    omega-nucleo-comune 0.11.1 (RSA of 3000 bits or more, of 1900 to 2999 bits before 2029-01-01, exponent odd with
+    omega-nucleo-comune 0.11.2 (RSA of 3000 bits or more, of 1900 to 2999 bits before 2029-01-01, exponent odd with
     2^16 < e < 2^256; and on every day an RSA key that passes NIST SP 800-89 5.3.3 tests 3 to 5). `lavoro`: what is
     left of LAVORO_RSA."""
     try:

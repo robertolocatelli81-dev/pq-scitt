@@ -38,7 +38,7 @@ statements and receipts of others:
   (`renewal.json`, format `omega-renewal/1` of omega-nucleo-comune, after RFC 4998 §5.2), so that the time still holds
   when the algorithms of the first token are disallowed. Every key of the path of a token, the anchor's included, must
   be admitted on the day of the check, or for a renewed link on the day of the next link, by rule 6 of
-  omega-nucleo-comune 0.11.1 (RSA of 2048 to 2999 bits only up to 2028-12-31), and since 0.5.0 the anchor is held to the rules of the other issuers (validity, extensions, path length). The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
+  omega-nucleo-comune 0.11.2 (RSA of 2048 to 2999 bits only up to 2028-12-31), and since 0.5.0 the anchor is held to the rules of the other issuers (validity, extensions, path length). The package contacts no time-stamping authority. Rules and limits: [docs/TIMESTAMP.md](https://github.com/robertolocatelli81-dev/pq-scitt/blob/main/docs/TIMESTAMP.md).
 - `pq_scitt.ed25519_keys`, `pq_scitt.ed25519_order`: refuse Ed25519 public keys and signature R values of small
   order, keys outside the prime-order subgroup and non-canonical encodings (RFC 8032 §5.1.3), before the signature
   equation is checked.
@@ -77,7 +77,8 @@ Format identifiers keep their names (`omega-scitt/1`, `omega-scitt/2`, `applicat
   has its GitHub release) reads the statements and receipts of others, adds three signature algorithms and the pair, and
   refuses a time-stamp token that names a certificate outside its certification path, which 0.3.0, 0.4.0 and 0.5.0
   accepted (`CHANGELOG.md`); 0.7.0 (released when the tag `v0.7.0` has its GitHub release) reads the receipts of
-  consistency of the CCF ledger.
+  consistency of the CCF ledger; 0.7.1 (released when the tag `v0.7.1` has its GitHub release) does not repeat a private
+  key typed on the command line by mistake.
 - **One maintainer** (Roberto Locatelli). No independent review outside the author's own process yet.
 - **Tests** of version 0.1.0, measured on 2026-11-08 on Linux x86-64 in clean virtual environments, against the **installed wheel**
   (dependencies from `requirements/ci.txt`): Python 3.10.22, 3.11.2, 3.12.15, 3.13.15 and 3.14.8, each 243 unittest
@@ -219,6 +220,22 @@ pq-scitt verify a --alg -51 --ts-pub "$TS_A" --politica-pub "$POL_A" \
 
 Both exports must verify and hold the same lines. An export does not say that it has a twin: ask for the pair
 (`docs/PAIR.md`, rule 4).
+
+## A private key on the command line
+
+No command takes a private key as an argument: a key goes in a file, a key service (`--backend`) or an environment variable. Since 0.7.1
+an argument with the form of a private key where no public value goes ends the command with exit 2, before anything is read or
+written, and is not repeated: a PEM, 43 or more hexadecimal or base64 digits (also in groups or lines), 31 or more bytes
+one by one, a secret seed of Stellar. For a file whose name has that form write `./` before it.
+
+- The one secret taken as an argument is `--hmac-key KEY` (deprecated since 0.1.2, readable by other users of the machine). It is not
+  repeated.
+- Not recognised: a secret shorter than 43 characters, such as a password; a key that is the whole name of a file in a folder that is
+  there (`FOLDER/KEY`); a hexadecimal key after a `/`, whether the folder is there or not, or with an extension (`KEY.pem`); a key in
+  base32 or bech32 (but for the seed of Stellar); a key typed as the value of an option for a public key, a digest, a key id or a name.
+  So a hexadecimal seed given to `--nome`, `--iss` or `--iss-ts` is published in the export (`export` warns on stderr: do not publish it, and replace
+  the key), and one given to `--expect-tip` is in the receipt: they have the form of what goes there.
+- The shell, its history and the process list have seen the key all the same: a key typed there is to be replaced.
 
 ## What it does not do
 

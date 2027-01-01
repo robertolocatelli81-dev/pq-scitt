@@ -83,7 +83,7 @@
       "kind": "github-commit",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
       "pinned": "54c9b0f1bf1ed5dd932e18fae29867f317f7cdbc",
-      "why": "this check itself: the last commit that changed fonti.py (.github/workflows/sources-drift.yml checks the file out at the tag v0.11.1, 0eb237f, where it is the same)"
+      "why": "this check itself: the last commit that changed fonti.py (.github/workflows/sources-drift.yml checks the file out at the tag v0.11.2, 4362d25, where it is the same)"
     },
     {
       "id": "ccf-profile-samples",

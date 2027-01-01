@@ -33,7 +33,7 @@ def built(main):
     def stop(p, args=None, namespace=None):
         seen.append(p)
         raise SystemExit(0)
-    with mock.patch.object(argparse.ArgumentParser, "parse_args", stop), contextlib.suppress(SystemExit):
+    with mock.patch.object(standalone.Parser, "parse_args", stop), contextlib.suppress(SystemExit):
         main([])
     return seen[0]
 

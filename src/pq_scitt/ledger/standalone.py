@@ -60,6 +60,19 @@ import sys
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
+try:
+    from pq_scitt._nucleo import arguments as _arguments   # standard library only, as this file
+except ImportError:   # this file run by its path: in a clone the module is beside it; sys.path stays as it is, or a copy of this
+    # file would take its imports from two folders above it, which can be anybody's (/tmp)
+    _arguments = None   # a copy of this file alone: it verifies as before, and main() says what it does not do
+    _here = os.path.dirname(os.path.abspath(__file__)).split(os.sep)
+    _beside = os.sep.join(_here[:-1] + ["_nucleo", "arguments.py"])
+    if _here[-2:] == ["pq_scitt", "ledger"] and os.path.isfile(_beside):
+        import importlib.util
+        _spec = importlib.util.spec_from_file_location("_pq_scitt_arguments", _beside)
+        _arguments = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(_arguments)
+
 GENESIS_PREV = "0" * 64
 SUPPORTED_ALGOS = ("sha256", "sha3_256")
 ENTRY_KEYS = frozenset({"idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq"})   # SPEC §2.1: the closed entry schema
@@ -503,11 +516,40 @@ class _Append(argparse._AppendAction):
         super().__call__(parser, namespace, values, option_string)
 
 
+# 0.7.1: what may have the form of a private key and is none: a public key, a digest, a kid, a name (rule "A private key on the
+# command line" of omega-nucleo-comune). tests/test_key_argument.py sorts every option and place of every command.
+PUBLIC = frozenset((
+    "--checkpoint-pubkey", "--expect-hmac", "--expect-ledger-id", "--expect-tip", "--iss", "--iss-ts", "--issuer", "--nome", "--older-root",
+    "--politica-pub", "--pub", "--revocata", "--trusted-pq-pubkey", "--trusted-pubkey", "--ts-iss", "--ts-pub", "--twin-policy-pub",
+    "--twin-ts-pub"))
+SECRET = frozenset(("--hmac-key",))   # a secret given on purpose (deprecated since 0.1.2): taken as it is, never repeated
+KEY_URI = frozenset(("--backend", "--chiave-issuer", "--chiave-ts", "--chiave-politica"))   # where a key is, not the key: as a file:
+_SERVICE = re.compile("(?:pkcs11|awskms|awskms-http|awskms-mldsa65|vault|nethsm):")
+
+
+def _looked_at(argv):
+    """`argv` as the search for a private key reads it: no secret given on purpose, no URI of a key service (kms.py says which part of
+    it is wrong and repeats none), and of a file: URI the name of the file"""
+    out = []
+    for i, arg in enumerate(argv):
+        m = re.match("(--[a-z-]+)=", arg)
+        option = m.group(1) if m else argv[i - 1] if i else ""
+        value = arg[m.end():] if m else arg
+        if option in SECRET or option in KEY_URI and _SERVICE.match(value):
+            arg = ""
+        elif option in KEY_URI and value.startswith("file:"):
+            arg = value[5:]
+        out.append(arg)
+    return out
+
+
 class Parser(argparse.ArgumentParser):
     """argparse with its output through the writers above: usage and error lines (exit 2) go to stderr with a write that
     never raises (argparse's own exited 120 with stderr full, and with stderr closed it printed the usage to STDOUT);
     `--help` prints through write_all, and a help that is not written whole is exit 74. 0.5.0: an option has no short
-    form but its own, a value that is not empty, and is given once unless it is made to be repeated: exit 2."""
+    form but its own, a value that is not empty, and is given once unless it is made to be repeated: exit 2.
+    0.7.1: an argument with the form of a private key where none of PUBLIC is taken: exit 2 before anything is read."""
+    _argv = ()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, allow_abbrev=False, **kwargs)   # of the subcommands too: they are of this class
@@ -517,7 +559,22 @@ class Parser(argparse.ArgumentParser):
 
     def parse_known_args(self, args=None, namespace=None):
         self._given = set()
-        return super().parse_known_args(args, namespace)
+        self._argv = argv = list(sys.argv[1:] if args is None else args)
+        if _arguments and _arguments.private_keys(_looked_at(argv), PUBLIC):
+            self.error(_arguments.KEY_AS_ARGUMENT)
+        return super().parse_known_args(argv, namespace)
+
+    def parse_args(self, args=None, namespace=None):   # argparse's own repeats every argument it does not know, values too
+        known, unknown = self.parse_known_args(args, namespace)
+        if unknown:
+            names = [re.sub("^--hmac-key[a-z0-9].*", "--hmac-key...", m.group())   # --hmac-keySECRET
+                     for m in (re.match("--[a-z][a-z0-9-]*", x) for x in unknown) if m]
+            self.error("unrecognized arguments: " + (" ".join(names) or "%d, not repeated here" % len(unknown)))
+        return known
+
+    def error(self, message):   # nor a public value: nothing says that it is what was meant
+        message = re.sub("(?s)(ignored explicit argument) .*", r"\1", message)   # -hmac-key=SECRET, which argparse reads as -h
+        super().error(_arguments.KEY_AS_ARGUMENT if _arguments and _arguments.repeats(message, _arguments.private_keys(self._argv)) else message)
 
     def print_help(self, file=None):
         if file is not None:
@@ -953,7 +1010,7 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
 
     receipt: Dict = {
         "verified_utc": started,
-        "verifier": "pq-scitt ledger.standalone 0.7.0 (stdlib-only)",
+        "verifier": "pq-scitt ledger.standalone 0.7.1 (stdlib-only)",
         "path": path,
         "algorithm_used": algo,
         "algorithm_supported": list(SUPPORTED_ALGOS),
@@ -1018,6 +1075,8 @@ def verify_ledger(path: str, algo: Optional[str] = None, tip: Optional[str] = No
 
 @receipt_cli
 def main(argv: Optional[List[str]] = None) -> int:
+    if _arguments is None:
+        say("standalone.py without the package pq_scitt: a private key given as an argument by mistake is not recognised\n")
     parser = Parser(
         prog="pq-scitt verify-ledger-standalone",
         description="Independent verification of a hash-chained .jsonl ledger (Python standard library only).",

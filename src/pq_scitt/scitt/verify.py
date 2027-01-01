@@ -38,17 +38,10 @@ from typing import Dict, Optional, Tuple
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
-try:
-    from pq_scitt.scitt import cbor as cbor
-    from pq_scitt import composite, ed25519_keys, strict_json
-    from pq_scitt.scitt import export as sx
-    from pq_scitt.scitt import timestamp
-except ImportError:
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from pq_scitt.scitt import cbor as cbor
-    from pq_scitt import composite, ed25519_keys, strict_json
-    from pq_scitt.scitt import export as sx
-    from pq_scitt.scitt import timestamp
+from pq_scitt.scitt import cbor as cbor
+from pq_scitt import composite, ed25519_keys, strict_json
+from pq_scitt.scitt import export as sx
+from pq_scitt.scitt import timestamp
 from pq_scitt.ledger.standalone import Parser   # the closed command line
 
 MOTIVI = cbor.MOTIVI + (

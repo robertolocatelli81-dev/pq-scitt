@@ -50,14 +50,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
-try:
-    from pq_scitt.scitt import cbor as cbor
-    from pq_scitt import composite, filepriv, strict_json
-except ImportError:  # source tree
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from pq_scitt.scitt import cbor as cbor
-    from pq_scitt import composite, filepriv, strict_json
-from pq_scitt.ledger.standalone import Parser   # the closed command line
+from pq_scitt.scitt import cbor as cbor
+from pq_scitt import composite, filepriv, strict_json
+from pq_scitt._nucleo.arguments import private_keys
+from pq_scitt.ledger.standalone import Parser, say   # the closed command line
 
 PROFILO = "omega-scitt/1"
 PROFILO_2 = "omega-scitt/2"
@@ -509,14 +505,7 @@ def _firmatario_kms(kms, schema: str, resto: str, uri: str, alg: int) -> Firmata
 
 
 def _cryptovalid_kms():
-    try:
-        from pq_scitt import kms as cryptovalid_kms
-    except ImportError:
-        try:
-            from pq_scitt import kms as cryptovalid_kms  # source tree: here it is the same module
-        except ImportError:
-            sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            from pq_scitt import kms as cryptovalid_kms
+    from pq_scitt import kms as cryptovalid_kms
     return cryptovalid_kms
 
 
@@ -704,11 +693,7 @@ def estendi(cartella_precedente: str, righe: Sequence[dict], *, nome: str, forma
     the new lines appended; adds 'consistenza' = PROOF(m, D_n) of RFC 9162 §2.1.4.1. Different old line =
     ExportError "rewrites the past". radici_tsa: needed when the previous export carries a time-stamp token, which is
     verified and not copied: the new receipts are new signatures."""
-    try:
-        from pq_scitt.scitt import verify as sv
-    except ImportError:
-        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        from pq_scitt.scitt import verify as sv
+    from pq_scitt.scitt import verify as sv
     if type(nome) is not str:   # form of nome, formato and payload: they must be EQUAL to those of the policy, below
         raise ExportError("ledger name: string")
     ev = sv.verifica_cartella(cartella_precedente, alg_statement=issuer.alg, alg_receipt=ts.alg,
@@ -856,11 +841,6 @@ def scrivi_sali(sali: Sequence[bytes], percorso: str) -> None:
 
 def leggi_sali(percorso: str) -> List[bytes]:
     """The file of scrivi_sali, closed form: consecutive idx from 0, sale of 64 hex digits."""
-    try:
-        from pq_scitt import strict_json
-    except ImportError:
-        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        from pq_scitt import strict_json
     out = []
     # review SCITT2 P4: only a regular file, opened without blocking (a FIFO blocked forever)
     if strict_json.dispositivo_windows(percorso) or os.path.isdir(percorso):   # one reason on every system
@@ -908,11 +888,6 @@ def _main_estendi(p, a) -> int:
     uri = (a.chiave_issuer, a.chiave_ts, a.chiave_politica)
     if any(u is None for u in uri):
         p.error("--estendi needs the three keys of the previous export")
-    try:
-        from pq_scitt import strict_json
-    except ImportError:
-        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        from pq_scitt import strict_json
     from pq_scitt.scitt import verify as sv
     try:
         radici = None if a.tsa_ca is None else sv.leggi_radici(a.tsa_ca)
@@ -945,11 +920,6 @@ def _main_estendi(p, a) -> int:
 
 
 def _main(argv=None) -> int:
-    try:
-        from pq_scitt import strict_json
-    except ImportError:
-        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        from pq_scitt import strict_json
     p = Parser(prog="pq-scitt export",
                description="Exports a hash-chained JSONL ledger as SCITT Transparent Statements. "
                "The ledger is only read. Keys: three URIs (file:/pkcs11:/awskms:/awskms-http:/"
@@ -986,6 +956,9 @@ def _main(argv=None) -> int:
     p.add_argument("--tsa-ca", metavar="PEM",   # classe-ok: C19 leggi_radici reads it first (exit 2)
                    help="with --estendi: trust anchors of the TSA, when the previous export carries a time-stamp token")
     a = p.parse_args(argv)
+    for option, value in (("--nome", a.nome), ("--iss", a.iss), ("--iss-ts", a.iss_ts)):   # 0.7.1: may be a digest: taken, and said
+        if ":" not in value and private_keys([value]):
+            say("WARNING the value of %s has the form of a private key and is published in the export: if it is one, replace the key\n" % option)
     if a.tsa_ca is not None and a.estendi is None:
         p.error("--tsa-ca only with --estendi")
     if a.estendi is not None:

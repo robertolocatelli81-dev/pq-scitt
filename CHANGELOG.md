@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.1 (2027-01-01): a private key typed on the command line by mistake is not repeated
+
+- Security: a private key given in the place of a file, of a value, of an option or of a subcommand (`pq-scitt export
+  "$(cat key.pem)" out`) came out of the error, of the receipt that names the file it did not find, or as the name of a file
+  that was written, and stays in logs. Now the command ends with exit 2 before it reads or writes anything, and the error does
+  not repeat it. The forms (a PEM, 43 or more hexadecimal or base64 digits, groups of them, a list of bytes, a Stellar
+  seed) and what is not recognised are in the README, "A private key on the command line". Measured on 2027-01-01 with
+  invented keys in every place and option of every command, misspelt options included: of 15550 command lines, 0.7.0
+  repeated 20 characters or more of the key in 5414; 0.7.1 in 29, all of them the value of `--expect-tip`, a public digest
+  that the receipt quotes as before. Those command lines read files without a record: with a real ledger the values of `--nome`, `--iss` and
+  `--iss-ts` are in the export, as before, and `export` now warns on stderr when one has the form of a key.
+- Exit codes: a command line with such an argument ends with 2; it was 2, 1, 74 or 0 (a file or a folder with the key as its name was
+  written). A path that is there, and a new name in a folder that is there, are taken as before: for a file whose name has
+  the form of a key write `./` before it. A path that is not there and has 43 or more letters, digits, `/`, `_` or `-` in a
+  row, of both cases, without an extension after them, has that form too: exit 2.
+- Public values are taken as before, whatever their form: the public keys, digests, key ids and names of the options
+  listed in `PUBLIC` of `ledger/standalone.py`; a PEM is refused there too. `--hmac-key KEY`, deprecated since 0.1.2,
+  works as before with every value, and is not repeated.
+- `unrecognized arguments` names the options it does not know and no longer repeats values: a short password after
+  `--hmac-kye` came out there, and its form says nothing. Nor does `--hmac-key=KEY` come out when it is typed ahead of the subcommand, with one dash
+  (`-hmac-key=KEY`) or without the space (`--hmac-keyKEY`).
+- `standalone.py` copied alone, without the package, verifies as before and says on stderr that it does not look for a key.
+- Changed: `src/pq_scitt/_nucleo/` is omega-nucleo-comune 0.11.2 (commit 4362d25), which has the rule (`arguments.py`).
+- Changed: `scitt/export.py` and `scitt/verify.py` no longer add a folder to `sys.path` when `pq_scitt` is not found. The folder
+  they added was the package's own, which holds no `pq_scitt`: the import failed all the same. No command changes.
+- Tests: `tests/test_key_argument.py` takes every command, option and place from the parsers; an option that is in none
+  of the lists (public, secret given on purpose, URI of a key, others) fails it.
+
 ## 0.7.0 (2026-12-31): receipts of consistency of the CCF ledger
 
 Exports verify as before. A statement that 0.6.0 accepted is accepted, with the same fields in the answer and `older_roots`
